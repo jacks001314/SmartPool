@@ -44,6 +44,14 @@ import type { ModelConnection, ModelOption, Provider } from '../types'
 type Notify = (title: string, description?: string, tone?: 'success' | 'danger' | 'info') => void
 type AdminModel = ModelOption & { enabled: boolean; upstreamId: string }
 type ModelPricingDraft = { input: string; output: string; cachedInput: string }
+const platformProviderIDPattern = /^[a-z][a-z0-9._-]{0,47}$/
+
+function platformChannelServesModel(channel: ModelConnection, model: AdminModel) {
+  return channel.provider === model.provider &&
+    channel.enabled !== false &&
+    channel.status === 'healthy' &&
+    channel.enabledModels.includes(model.id)
+}
 
 function modelPricingDraft(model: AdminModel): ModelPricingDraft {
   return {
@@ -355,6 +363,7 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
   const [busyModel, setBusyModel] = useState<string | null>(null)
   const [busyChannel, setBusyChannel] = useState<string | null>(null)
   const [creatingChannel, setCreatingChannel] = useState(false)
+  const [customChannelProvider, setCustomChannelProvider] = useState(false)
   const [channelModalOpen, setChannelModalOpen] = useState(false)
   const [routingChannel, setRoutingChannel] = useState<ModelConnection | null>(null)
   const [routingDraft, setRoutingDraft] = useState({ priority: '0', weight: '1' })
@@ -396,7 +405,7 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
     return [...models]
       .filter((model) => {
         if (providerFilter !== 'all' && model.provider !== providerFilter) return false
-        if (visibilityFilter === 'public' && !(model.enabled && model.pricingConfigured)) return false
+        if (visibilityFilter === 'public' && !(model.enabled && channels.some((channel) => platformChannelServesModel(channel, model)))) return false
         if (visibilityFilter === 'unpriced' && model.pricingConfigured) return false
         if (visibilityFilter === 'disabled' && model.enabled) return false
         if (!query) return true
@@ -418,13 +427,16 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
   const pageCount = Math.max(1, Math.ceil(filteredModels.length / pageSize))
   const currentPage = Math.min(page, pageCount)
   const pageModels = filteredModels.slice((currentPage - 1) * pageSize, currentPage * pageSize)
-  const publicModelCount = models.filter((model) => model.enabled && model.pricingConfigured).length
+  const publicModelCount = models.filter((model) =>
+    model.enabled && channels.some((channel) => platformChannelServesModel(channel, model)),
+  ).length
 
   useEffect(() => {
     setPage(1)
-  }, [modelSearch, providerFilter, visibilityFilter])
+  }, [modelSearch, providerFilter, visibilityFilter, channels])
 
   function openChannelModal() {
+    setCustomChannelProvider(false)
     setChannelForm({
       provider: 'deepseek',
       label: '平台 DeepSeek',
@@ -441,6 +453,11 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
       notify('请补全渠道信息', undefined, 'danger')
       return
     }
+    const provider = channelForm.provider.trim().toLowerCase()
+    if (!platformProviderIDPattern.test(provider)) {
+      notify('Provider ID 格式无效', '必须以小写字母开头，仅使用小写字母、数字、点、下划线和短横线。', 'danger')
+      return
+    }
     const priority = Number(channelForm.priority)
     const weight = Number(channelForm.weight)
     if (!Number.isInteger(priority) || priority < 0 || priority > 1000) {
@@ -454,7 +471,7 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
     setCreatingChannel(true)
     try {
       await api.adminCreatePlatformConnection({
-        provider: channelForm.provider,
+        provider,
         label: channelForm.label,
         base_url: channelForm.base_url,
         api_key: channelForm.api_key,
@@ -689,13 +706,8 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
                 </thead>
                 <tbody>
                   {pageModels.map((model) => {
-                    const publicModel = model.enabled && model.pricingConfigured
-                    const servingChannels = channels.filter((channel) =>
-                      channel.provider === model.provider &&
-                      channel.enabled !== false &&
-                      channel.status === 'healthy' &&
-                      channel.enabledModels.includes(model.id),
-                    ).length
+                    const servingChannels = channels.filter((channel) => platformChannelServesModel(channel, model)).length
+                    const publicModel = model.enabled && servingChannels > 0
                     return (
                       <tr key={model.id}>
                         <td data-label="模型">
@@ -793,9 +805,21 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
           <Field label="Provider" htmlFor="platform-provider">
             <Select
               id="platform-provider"
-              value={channelForm.provider}
+              value={customChannelProvider ? '__custom__' : channelForm.provider}
               onChange={(event) => {
-                const provider = event.target.value as Provider
+                const selected = event.target.value
+                if (selected === '__custom__') {
+                  setCustomChannelProvider(true)
+                  setChannelForm((current) => ({
+                    ...current,
+                    provider: '',
+                    label: '平台自定义上游',
+                    base_url: '',
+                  }))
+                  return
+                }
+                const provider = selected as Provider
+                setCustomChannelProvider(false)
                 setChannelForm((current) => ({
                   ...current,
                   provider,
@@ -808,8 +832,20 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
             >
               <option value="deepseek">DeepSeek</option>
               <option value="openai">OpenAI</option>
+              <option value="__custom__">自定义 OpenAI 兼容上游</option>
             </Select>
           </Field>
+          {customChannelProvider && (
+            <Field label="Provider ID" htmlFor="platform-provider-id" hint="作为公开模型 ID 前缀，例如 qax 或 my-relay。">
+              <TextInput
+                id="platform-provider-id"
+                value={channelForm.provider}
+                onChange={(event) => setChannelForm((current) => ({ ...current, provider: event.target.value }))}
+                placeholder="my-provider"
+                spellCheck={false}
+              />
+            </Field>
+          )}
           <Field label="渠道名称" htmlFor="platform-label">
             <TextInput
               id="platform-label"

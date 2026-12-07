@@ -412,9 +412,6 @@ func (s *Service) platformModels(ctx context.Context) ([]string, error) {
 	}
 	models := make([]string, 0, len(routes))
 	for _, route := range routes {
-		if route.PricingVersion < 1 {
-			continue
-		}
 		models = append(models, route.PublicModelID)
 	}
 	return models, nil

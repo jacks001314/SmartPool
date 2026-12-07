@@ -46,8 +46,8 @@ func TestAuthorizationCodeRefreshAndRevoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(info.Models) != 1 || info.Models[0] != "deepseek/deepseek-chat" {
-		t.Fatalf("platform models = %#v, want only priced routes", info.Models)
+	if len(info.Models) != 2 || info.Models[0] != "deepseek/deepseek-chat" || info.Models[1] != "deepseek/unpriced" {
+		t.Fatalf("platform models = %#v, want all enabled routes", info.Models)
 	}
 	approval, err := service.Approve(ctx, start.AuthorizationID, "usr_test", "ten_test")
 	if err != nil {
@@ -187,7 +187,7 @@ func newDesktopAuthStore(t *testing.T, now time.Time) *storememory.Store {
 	if err := db.CreateConnection(ctx, connection); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.ReplaceConnectionModels(ctx, connection.ID, []string{"deepseek-chat"}, now); err != nil {
+	if err := db.ReplaceConnectionModels(ctx, connection.ID, []string{"deepseek-chat", "unpriced"}, now); err != nil {
 		t.Fatal(err)
 	}
 	db.SeedModelRoutes(store.ModelRoute{
