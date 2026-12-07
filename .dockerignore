@@ -1,0 +1,14 @@
+.git
+.syntropy
+third_party
+web/node_modules
+web/dist
+docs/ui-preview
+*.log
+*.test
+coverage.out
+priv
+platform.md
+.env
+.env.*
+!.env.example

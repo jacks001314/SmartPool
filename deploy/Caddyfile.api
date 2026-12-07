@@ -1,0 +1,19 @@
+console.gbw3bao.com {
+	encode zstd gzip
+	header {
+		>Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+	reverse_proxy 127.0.0.1:28088 {
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+api.gbw3bao.com {
+	header {
+		>Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+	reverse_proxy 127.0.0.1:28088 {
+		flush_interval -1
+		header_up X-Real-IP {remote_host}
+	}
+}

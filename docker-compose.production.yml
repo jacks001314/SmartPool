@@ -1,0 +1,132 @@
+name: syntropy-gateway-prod
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app: &app
+  image: "${GATEWAY_IMAGE:?GATEWAY_IMAGE is required}"
+  restart: unless-stopped
+  env_file: .env
+  logging: *default-logging
+  networks:
+    - backend
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-syntropy_gateway}
+      POSTGRES_USER: ${POSTGRES_USER:-syntropy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$${REDIS_PASSWORD} redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    security_opt:
+      - no-new-privileges:true
+
+  console-api:
+    <<: *app
+    command: ["/app/console-api"]
+    environment:
+      CONSOLE_ADDR: 0.0.0.0:18088
+      GATEWAY_ADDR: 0.0.0.0:18089
+      DATABASE_URL: postgres://${POSTGRES_USER:-syntropy}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-syntropy_gateway}?sslmode=disable
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      RUN_MIGRATIONS: "true"
+      MIGRATE_ON_START: "true"
+      STATIC_DIR: /app/web
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18088/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  model-gateway:
+    <<: *app
+    command: ["/app/model-gateway"]
+    environment:
+      CONSOLE_ADDR: 0.0.0.0:18088
+      GATEWAY_ADDR: 0.0.0.0:18089
+      DATABASE_URL: postgres://${POSTGRES_USER:-syntropy}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-syntropy_gateway}?sslmode=disable
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      MIGRATE_ON_START: "false"
+      STATIC_DIR: /app/web
+    depends_on:
+      console-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18089/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "80:8080"
+      - "443:8443"
+    volumes:
+      - ./deploy/nginx.production.conf:/etc/nginx/nginx.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - ./certbot/www:/var/www/certbot:ro
+    depends_on:
+      console-api:
+        condition: service_healthy
+      model-gateway:
+        condition: service_healthy
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:

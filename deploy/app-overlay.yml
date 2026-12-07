@@ -1,0 +1,11 @@
+services:
+  postgres:
+    image: docker.m.daocloud.io/library/postgres:17-alpine
+  redis:
+    image: docker.m.daocloud.io/library/redis:7.4-alpine
+  nginx:
+    image: docker.m.daocloud.io/library/nginx:1.27-alpine
+  console-api:
+    image: syntropy-model-gateway:20261205-multi-v5
+  model-gateway:
+    image: syntropy-model-gateway:20261205-multi-v5

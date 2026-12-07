@@ -1,0 +1,15 @@
+priv
+platform.md
+.env
+.env.*
+!.env.example
+web/node_modules/
+web/dist/
+*.log
+*.tsbuildinfo
+.syntropy/
+coverage.out
+*.test
+.DS_Store
+Thumbs.db
+third_party/goproxy/

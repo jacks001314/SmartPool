@@ -1,0 +1,282 @@
+package consoleapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/syntropy/model-gateway/internal/apperr"
+	"github.com/syntropy/model-gateway/internal/ids"
+	"github.com/syntropy/model-gateway/internal/modelcatalog"
+	"github.com/syntropy/model-gateway/internal/store"
+)
+
+func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	users, err := s.store.ListUsers(r.Context(), r.URL.Query().Get("q"), limit)
+	if err != nil {
+		writeError(w, r, apperr.ErrInternal)
+		return
+	}
+	usage, _ := s.store.AdminUserUsage(r.Context(), s.now().Add(-30*24*time.Hour))
+	data := make([]userDTO, 0, len(users))
+	for _, user := range users {
+		view := userView(user)
+		if summary, ok := usage[user.ID]; ok {
+			item := summary
+			view.Usage = &item
+		}
+		data = append(data, view)
+	}
+	stats, _ := s.store.AdminStats(r.Context(), s.now().Add(-24*time.Hour))
+	writeJSON(w, http.StatusOK, map[string]any{"data": data, "stats": stats})
+}
+
+func (s *Server) handleAdminSuspendUser(w http.ResponseWriter, r *http.Request) {
+	s.setUserStatus(w, r, store.UserSuspended, "admin.user_suspended", "User suspended.")
+}
+
+func (s *Server) handleAdminRestoreUser(w http.ResponseWriter, r *http.Request) {
+	s.setUserStatus(w, r, store.UserActive, "admin.user_restored", "User restored.")
+}
+
+func (s *Server) setUserStatus(w http.ResponseWriter, r *http.Request, status, action, summary string) {
+	rc, _ := s.requestContext(r)
+	userID := r.PathValue("id")
+	if status == store.UserSuspended && userID == rc.Session.User.ID {
+		writeError(w, r, apperr.New(400, "cannot_suspend_self", "Platform administrators cannot suspend their own account."))
+		return
+	}
+	if err := s.store.SetUserStatus(r.Context(), userID, status, s.now()); err != nil {
+		writeError(w, r, apperr.ErrNotFound)
+		return
+	}
+	if status == store.UserSuspended {
+		_ = s.store.RevokeOtherSessions(r.Context(), userID, "", s.now())
+	}
+	_ = s.store.CreateAuditLog(r.Context(), &store.AuditLog{
+		ID: ids.New("aud_"), ActorUserID: rc.Session.User.ID, Action: action, TargetType: "user",
+		TargetID: userID, Summary: summary, RequestID: requestIDFrom(r.Context()), CreatedAt: s.now(),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"message": summary})
+}
+
+func (s *Server) handleAdminModels(w http.ResponseWriter, r *http.Request) {
+	routes, err := s.store.ListModelRoutes(r.Context(), true)
+	if err != nil {
+		writeError(w, r, apperr.ErrInternal)
+		return
+	}
+	platformRoutes, err := modelcatalog.AvailableRoutes(r.Context(), s.store, "", store.CredentialSourcePlatform)
+	if err != nil {
+		writeError(w, r, apperr.ErrInternal)
+		return
+	}
+	seen := make(map[string]bool, len(routes))
+	for _, route := range routes {
+		seen[route.PublicModelID] = true
+	}
+	for _, route := range platformRoutes {
+		if !seen[route.PublicModelID] {
+			routes = append(routes, route)
+		}
+	}
+	data := make([]modelDTO, 0, len(routes))
+	for _, route := range routes {
+		data = append(data, modelView(route))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": data})
+}
+
+func (s *Server) handleAdminUpdateModel(w http.ResponseWriter, r *http.Request) {
+	rc, _ := s.requestContext(r)
+	var input struct {
+		Enabled                *bool  `json:"enabled"`
+		Provider               string `json:"provider"`
+		UpstreamID             string `json:"upstream_model_id"`
+		DisplayName            string `json:"display_name"`
+		ContextWindow          *int   `json:"context_window"`
+		InputPriceMicros       *int64 `json:"input_price_micros"`
+		OutputPriceMicros      *int64 `json:"output_price_micros"`
+		CachedInputPriceMicros *int64 `json:"cached_input_price_micros"`
+	}
+	if err := readJSON(r, &input); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	// Public model IDs contain a provider slash and are encoded by the SPA as a
+	// single path segment. ServeMux preserves the escaped value here, so decode
+	// it before looking up the existing route.
+	modelID := r.PathValue("id")
+	if decoded, decodeErr := url.PathUnescape(modelID); decodeErr == nil {
+		modelID = decoded
+	}
+	route, err := s.store.GetModelRoute(r.Context(), modelID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		writeError(w, r, apperr.ErrInternal)
+		return
+	}
+	if route == nil {
+		// Models discovered from an administrator-owned platform connection are
+		// exposed dynamically until an operator edits them. Resolve that generated
+		// route before treating the PATCH as an explicit new route.
+		available, availableErr := modelcatalog.AvailableRoutes(r.Context(), s.store, "", store.CredentialSourcePlatform)
+		if availableErr != nil {
+			writeError(w, r, apperr.ErrInternal)
+			return
+		}
+		for _, candidate := range available {
+			if candidate.PublicModelID == modelID {
+				route = &candidate
+				break
+			}
+		}
+	}
+	if route == nil {
+		provider := strings.ToLower(strings.TrimSpace(input.Provider))
+		upstream := strings.TrimSpace(input.UpstreamID)
+		if (provider != "openai" && provider != "deepseek") || upstream == "" {
+			writeError(w, r, apperr.WithParam(400, "invalid_request", "Provider and upstream model ID are required for a new model route.", "provider"))
+			return
+		}
+		now := s.now()
+		route = &store.ModelRoute{
+			PublicModelID: modelID, Provider: provider, UpstreamModelID: upstream,
+			DisplayName: upstream, Enabled: true, Capabilities: []string{}, PricingVersion: 0,
+			CreatedAt: now, UpdatedAt: now,
+		}
+	}
+	if input.Enabled != nil {
+		route.Enabled = *input.Enabled
+	}
+	if input.DisplayName != "" {
+		route.DisplayName = strings.TrimSpace(input.DisplayName)
+	}
+	if input.ContextWindow != nil {
+		if *input.ContextWindow < 0 {
+			writeError(w, r, apperr.WithParam(400, "invalid_context_window", "Context window must not be negative.", "context_window"))
+			return
+		}
+		route.ContextWindow = *input.ContextWindow
+	}
+	pricingUpdated := input.InputPriceMicros != nil || input.OutputPriceMicros != nil || input.CachedInputPriceMicros != nil
+	if input.InputPriceMicros != nil {
+		if *input.InputPriceMicros < 0 {
+			writeError(w, r, apperr.WithParam(400, "invalid_price", "Prices must not be negative.", "input_price_micros"))
+			return
+		}
+		route.InputPerMillionMicros = *input.InputPriceMicros
+	}
+	if input.OutputPriceMicros != nil {
+		if *input.OutputPriceMicros < 0 {
+			writeError(w, r, apperr.WithParam(400, "invalid_price", "Prices must not be negative.", "output_price_micros"))
+			return
+		}
+		route.OutputPerMillionMicros = *input.OutputPriceMicros
+	}
+	if input.CachedInputPriceMicros != nil {
+		if *input.CachedInputPriceMicros < 0 {
+			writeError(w, r, apperr.WithParam(400, "invalid_price", "Prices must not be negative.", "cached_input_price_micros"))
+			return
+		}
+		route.CachedInputMicros = *input.CachedInputPriceMicros
+	}
+	if pricingUpdated {
+		route.PricingVersion++
+	}
+	if route.DisplayName == "" {
+		route.DisplayName = route.UpstreamModelID
+	}
+	if err := s.store.UpsertModelRoute(r.Context(), route, s.now()); err != nil {
+		writeError(w, r, apperr.ErrInternal)
+		return
+	}
+	_ = s.store.CreateAuditLog(r.Context(), &store.AuditLog{
+		ID: ids.New("aud_"), ActorUserID: rc.Session.User.ID, Action: "admin.model_updated",
+		TargetType: "model", TargetID: modelID, Summary: "Platform model settings updated.",
+		RequestID: requestIDFrom(r.Context()), CreatedAt: s.now(),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"model": modelView(*route)})
+}
+
+func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	stats, _ := s.store.AdminStats(ctx, s.now().Add(-24*time.Hour))
+	dbStatus := "operational"
+	if err := s.store.Ping(ctx); err != nil {
+		dbStatus = "unavailable"
+	}
+	redisStatus := "operational"
+	if s.redisPing != nil {
+		if err := s.redisPing(ctx); err != nil {
+			redisStatus = "unavailable"
+		}
+	} else {
+		redisStatus = "not_configured"
+	}
+	providerStatus := "operational"
+	if err := s.gateway.CheckProviderReady(ctx); err != nil {
+		providerStatus = "unavailable"
+	}
+	status := "ok"
+	if dbStatus != "operational" || redisStatus == "unavailable" || providerStatus != "operational" {
+		status = "degraded"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": status,
+		"services": []map[string]any{
+			{"name": "PostgreSQL", "status": dbStatus},
+			{"name": "Redis", "status": redisStatus},
+			{"name": "Bifrost Core", "status": providerStatus},
+		},
+		"stats": stats,
+	})
+}
+
+func (s *Server) handleAdminUsage(w http.ResponseWriter, r *http.Request) {
+	from, to, err := parseRange(r, 30*24*time.Hour)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	userLimit, _ := strconv.Atoi(r.URL.Query().Get("user_limit"))
+	overview, err := s.store.AdminUsageOverview(r.Context(), from, to, userLimit)
+	if err != nil {
+		writeError(w, r, apperr.ErrInternal)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"from":       from,
+		"to":         to,
+		"summary":    usageSummaryView(overview.Summary),
+		"timeseries": trendPointsView(overview.Timeseries),
+		"models":     usageBreakdownView(overview.Models),
+		"providers":  usageBreakdownView(overview.Providers),
+		"users":      overview.Users,
+	})
+}
+
+func (s *Server) handleAdminRequestLogs(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	logs, err := s.store.ListAdminRequestLogs(r.Context(), limit)
+	if err != nil {
+		writeError(w, r, apperr.ErrInternal)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": logs})
+}
+
+func (s *Server) handleAdminAudit(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	logs, err := s.store.ListAuditLogs(r.Context(), limit)
+	if err != nil {
+		writeError(w, r, apperr.ErrInternal)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": logs})
+}

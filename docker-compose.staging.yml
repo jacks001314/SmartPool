@@ -1,0 +1,164 @@
+name: syntropy-gateway-staging
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-syntropy_gateway}
+      POSTGRES_USER: ${POSTGRES_USER:-syntropy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$${REDIS_PASSWORD} redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    security_opt:
+      - no-new-privileges:true
+
+  console-api:
+    build:
+      context: .
+      args:
+        GOPROXY: ${BUILD_GOPROXY:-https://mirrors.huaweicloud.com/repository/goproxy,https://goproxy.cn,direct}
+        GOSUMDB: ${BUILD_GOSUMDB:-sum.golang.org https://sum.golang.google.cn}
+    restart: unless-stopped
+    logging: *default-logging
+    command: ["/app/console-api"]
+    env_file: .env
+    environment:
+      CONSOLE_ADDR: 0.0.0.0:18088
+      GATEWAY_ADDR: 0.0.0.0:18089
+      DATABASE_URL: postgres://${POSTGRES_USER:-syntropy}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-syntropy_gateway}?sslmode=disable
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      RUN_MIGRATIONS: "true"
+      MIGRATE_ON_START: "true"
+      STATIC_DIR: /app/web
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18088/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    security_opt:
+      - no-new-privileges:true
+
+  model-gateway:
+    build:
+      context: .
+      args:
+        GOPROXY: ${BUILD_GOPROXY:-https://mirrors.huaweicloud.com/repository/goproxy,https://goproxy.cn,direct}
+        GOSUMDB: ${BUILD_GOSUMDB:-sum.golang.org https://sum.golang.google.cn}
+    restart: unless-stopped
+    logging: *default-logging
+    command: ["/app/model-gateway"]
+    env_file: .env
+    environment:
+      CONSOLE_ADDR: 0.0.0.0:18088
+      GATEWAY_ADDR: 0.0.0.0:18089
+      DATABASE_URL: postgres://${POSTGRES_USER:-syntropy}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-syntropy_gateway}?sslmode=disable
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      MIGRATE_ON_START: "false"
+      STATIC_DIR: /app/web
+    depends_on:
+      console-api:
+        condition: service_healthy
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18089/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    security_opt:
+      - no-new-privileges:true
+
+  mock-provider:
+    profiles: ["mock"]
+    build:
+      context: .
+      args:
+        GOPROXY: ${BUILD_GOPROXY:-https://mirrors.huaweicloud.com/repository/goproxy,https://goproxy.cn,direct}
+        GOSUMDB: ${BUILD_GOSUMDB:-sum.golang.org https://sum.golang.google.cn}
+    restart: unless-stopped
+    logging: *default-logging
+    command: ["/app/mock-provider"]
+    environment:
+      MOCK_ADDR: 0.0.0.0:18090
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18090/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    security_opt:
+      - no-new-privileges:true
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "${PUBLIC_BIND:-127.0.0.1}:${PUBLIC_PORT:-18088}:8080"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      console-api:
+        condition: service_healthy
+      model-gateway:
+        condition: service_healthy
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+

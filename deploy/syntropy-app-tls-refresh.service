@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh Syntropy app TLS certificate from update cache
+After=docker.service syntropy-update.service
+Wants=docker.service syntropy-update.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/syntropy-model-gateway-app/deploy/refresh-app-tls.sh

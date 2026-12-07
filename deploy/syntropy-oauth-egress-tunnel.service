@@ -1,0 +1,14 @@
+[Unit]
+Description=Reverse tunnel for Syntropy OAuth egress
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+ExecStart=/usr/bin/ssh -NT -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=yes -i /home/ubuntu/.ssh/syntropy-cdn-sync -R 172.17.0.1:18090:oauth2.googleapis.com:443 -R 172.17.0.1:18091:www.googleapis.com:443 -R 172.17.0.1:18092:github.com:443 -R 172.17.0.1:18093:api.github.com:443 root@101.200.59.91
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,1538 @@
+openapi: 3.0.3
+info:
+  title: Syntropy Model Gateway API
+  version: 1.0.0
+  description: |
+    Public control-plane API and OpenAI-compatible model data-plane API.
+    Browser requests use an HttpOnly session cookie plus X-CSRF-Token for
+    mutations. Model clients use a Bearer sk_syn_live key.
+servers:
+  - url: /
+    description: Same-origin deployment behind nginx
+
+tags:
+  - name: Data plane
+  - name: Authentication
+  - name: Account
+  - name: Connections
+  - name: Access keys
+  - name: Usage
+  - name: Administration
+
+paths:
+  /v1/models:
+    get:
+      tags: [Data plane]
+      summary: List models available to an access key
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Model list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /v1/responses:
+    post:
+      tags: [Data plane]
+      summary: Create an OpenAI Responses API response
+      description: |
+        The model must be a provider-qualified public ID returned by
+        GET /v1/models. Setting stream to true returns text/event-stream.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: X-Request-ID
+          in: header
+          required: false
+          schema:
+            type: string
+            maxLength: 100
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResponsesRequest'
+      responses:
+        '200':
+          description: Responses object or SSE stream
+          headers:
+            X-Syntropy-Request-ID:
+              schema:
+                type: string
+            X-Request-Usage-Source:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+            text/event-stream:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          description: Access key monthly budget exhausted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '424':
+          description: Stored provider credential was rejected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+
+  /api/v1/public/config:
+    get:
+      tags: [Authentication]
+      summary: Read safe public configuration
+      security: []
+      responses:
+        '200':
+          description: Public configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [gateway_base_url, registration_enabled, email_delivery_enabled, environment]
+                properties:
+                  gateway_base_url:
+                    type: string
+                    format: uri
+                  registration_enabled:
+                    type: boolean
+                  github_oauth_enabled:
+                    type: boolean
+                  github_oauth_signup_enabled:
+                    type: boolean
+                  google_oauth_enabled:
+                    type: boolean
+                  google_oauth_signup_enabled:
+                    type: boolean
+                  email_delivery_enabled:
+                    type: boolean
+                  environment:
+                    type: string
+
+  /api/v1/auth/register:
+    post:
+      tags: [Authentication]
+      summary: Request an email-password account and verification message (disabled by default)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, display_name]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 10
+                  maxLength: 256
+                display_name:
+                  type: string
+                  maxLength: 100
+      responses:
+        '202':
+          description: Registration accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  verification_token:
+                    type: string
+                    description: Present only in explicitly enabled development environments.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          description: Verification email delivery failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/auth/verify-email:
+    post:
+      tags: [Authentication]
+      summary: Consume an email verification token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+      responses:
+        '200':
+          description: Email verified
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/v1/auth/login:
+    post:
+      tags: [Authentication]
+      summary: Create a browser session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Session created and HttpOnly cookie set
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionContext'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/auth/github/start:
+    get:
+      tags: [Authentication]
+      summary: Begin GitHub OAuth authorization
+      security: []
+      responses:
+        '302':
+          description: Redirect to GitHub with a browser-bound state value
+        '303':
+          description: Redirect to the login page when GitHub OAuth is unavailable
+
+  /api/v1/auth/github/callback:
+    get:
+      tags: [Authentication]
+      summary: Complete GitHub OAuth and create a browser session
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '303':
+          description: Redirect to the console or login page with a stable OAuth error code
+
+  /api/v1/auth/google/start:
+    get:
+      tags: [Authentication]
+      summary: Begin Google OAuth authorization
+      security: []
+      responses:
+        '302':
+          description: Redirect to Google with a browser-bound state value
+        '303':
+          description: Redirect to the login page when Google OAuth is unavailable
+
+  /api/v1/auth/google/callback:
+    get:
+      tags: [Authentication]
+      summary: Complete Google OAuth and create a browser session
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '303':
+          description: Redirect to the console or login page with a stable OAuth error code
+
+  /api/v1/auth/password-reset/request:
+    post:
+      tags: [Authentication]
+      summary: Request a password reset email
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '202':
+          description: Request accepted without account enumeration
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/auth/password-reset/confirm:
+    post:
+      tags: [Authentication]
+      summary: Complete a password reset
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, new_password]
+              properties:
+                token:
+                  type: string
+                new_password:
+                  type: string
+                  minLength: 10
+      responses:
+        '200':
+          description: Password reset and other sessions revoked
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Revoke the current browser session
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Signed out
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/session:
+    get:
+      tags: [Authentication]
+      summary: Read the current session
+      security:
+        - sessionAuth: []
+      responses:
+        '200':
+          description: Current session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionContext'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/me:
+    patch:
+      tags: [Account]
+      summary: Update the display name
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display_name]
+              properties:
+                display_name:
+                  type: string
+                  maxLength: 100
+      responses:
+        '200':
+          description: Updated user
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/me/password:
+    post:
+      tags: [Account]
+      summary: Change the password and revoke other sessions
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password:
+                  type: string
+                new_password:
+                  type: string
+                  minLength: 10
+      responses:
+        '200':
+          description: Password changed
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/me/sessions:
+    get:
+      tags: [Account]
+      summary: List active login sessions
+      security:
+        - sessionAuth: []
+      responses:
+        '200':
+          description: Session list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/me/sessions/{id}:
+    delete:
+      tags: [Account]
+      summary: Revoke a session
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Session revoked
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/providers:
+    get:
+      tags: [Connections]
+      summary: List supported provider templates
+      security:
+        - sessionAuth: []
+      responses:
+        '200':
+          description: Provider templates and configured endpoints
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/connections:
+    get:
+      tags: [Connections]
+      summary: List provider connections
+      security:
+        - sessionAuth: []
+      responses:
+        '200':
+          description: Connection list with 24-hour metrics
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Connections]
+      summary: Verify and create a provider connection
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, label, api_key]
+              properties:
+                provider:
+                  type: string
+                  enum: [openai, deepseek]
+                label:
+                  type: string
+                  maxLength: 100
+                api_key:
+                  type: string
+                  writeOnly: true
+                base_url:
+                  type: string
+                  format: uri
+                  maxLength: 2048
+                  description: Public HTTPS provider URL ending in /v1. Official and compatible relay URLs are supported.
+      responses:
+        '201':
+          description: Connection created without returning the provider key
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: Provider rejected the credential
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+
+  /api/v1/connections/{id}:
+    get:
+      tags: [Connections]
+      summary: Get a provider connection
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Connection details
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Connections]
+      summary: Update connection metadata or enabled state
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                label:
+                  type: string
+                base_url:
+                  type: string
+                  format: uri
+                  maxLength: 2048
+                  description: Public HTTPS provider URL ending in /v1. Official and compatible relay URLs are supported.
+                enabled:
+                  type: boolean
+                display_name:
+                  type: string
+                input_price_micros:
+                  type: integer
+                  minimum: 0
+                output_price_micros:
+                  type: integer
+                  minimum: 0
+                cached_input_price_micros:
+                  type: integer
+                  minimum: 0
+      responses:
+        '200':
+          description: Updated connection
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Connections]
+      summary: Delete a connection and erase its encrypted credential
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Connection deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/connections/{id}/verify:
+    post:
+      tags: [Connections]
+      summary: Verify the stored provider credential
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Connection verified
+        '422':
+          description: Provider rejected the stored credential
+
+  /api/v1/connections/{id}/rotate-secret:
+    post:
+      tags: [Connections]
+      summary: Verify and replace the provider credential
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [api_key]
+              properties:
+                api_key:
+                  type: string
+                  writeOnly: true
+      responses:
+        '200':
+          description: Credential rotated without returning the secret
+        '422':
+          description: Provider rejected the new credential
+
+  /api/v1/connections/{id}/disable:
+    post:
+      tags: [Connections]
+      summary: Disable a connection immediately
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Connection disabled
+
+  /api/v1/connections/{id}/enable:
+    post:
+      tags: [Connections]
+      summary: Revalidate and enable a connection
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Connection enabled
+        '422':
+          description: Stored credential is no longer accepted
+
+  /api/v1/connections/{id}/models:
+    get:
+      tags: [Connections]
+      summary: Refresh models visible from a provider
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Upstream model IDs
+        '424':
+          description: Provider credential failed
+
+  /api/v1/access-keys:
+    get:
+      tags: [Access keys]
+      summary: List access keys
+      security:
+        - sessionAuth: []
+      responses:
+        '200':
+          description: Access key list
+    post:
+      tags: [Access keys]
+      summary: Create an access key
+      description: The complete secret is returned once in this response.
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccessKeyInput'
+      responses:
+        '201':
+          description: Access key and one-time secret
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_key, secret]
+                properties:
+                  access_key:
+                    $ref: '#/components/schemas/AccessKey'
+                  secret:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/v1/access-keys/{id}:
+    get:
+      tags: [Access keys]
+      summary: Get access key metadata
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Access key metadata
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Access keys]
+      summary: Update access key controls
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccessKeyInput'
+      responses:
+        '200':
+          description: Updated access key metadata
+    delete:
+      tags: [Access keys]
+      summary: Delete access key metadata
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Access key deleted
+
+  /api/v1/access-keys/{id}/revoke:
+    post:
+      tags: [Access keys]
+      summary: Revoke an access key immediately
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Access key revoked
+
+  /api/v1/access-keys/{id}/usage:
+    get:
+      tags: [Access keys, Usage]
+      summary: Summarize usage for one access key
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Usage summary
+
+  /api/v1/models:
+    get:
+      tags: [Usage]
+      summary: List the platform model catalog
+      security:
+        - sessionAuth: []
+      responses:
+        '200':
+          description: Model catalog
+
+  /api/v1/usage/summary:
+    get:
+      tags: [Usage]
+      summary: Read usage metrics
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Usage summary
+
+  /api/v1/usage/timeseries:
+    get:
+      tags: [Usage]
+      summary: Read daily usage points
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Timeseries data
+
+  /api/v1/usage/breakdown:
+    get:
+      tags: [Usage]
+      summary: Read usage grouped by public model
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Breakdown data
+
+  /api/v1/requests:
+    get:
+      tags: [Usage]
+      summary: List request metadata
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: provider
+          in: query
+          schema:
+            type: string
+            enum: [openai, deepseek]
+        - name: model
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [success, error]
+        - name: connection_id
+          in: query
+          schema:
+            type: string
+        - name: access_key_id
+          in: query
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Request page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  next_cursor:
+                    type: string
+
+  /api/v1/requests/{id}:
+    get:
+      tags: [Usage]
+      summary: Read one request metadata record
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Request metadata
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/admin/users:
+    get:
+      tags: [Administration]
+      summary: List users
+      security:
+        - sessionAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            maximum: 200
+      responses:
+        '200':
+          description: Users and platform stats
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/admin/users/{id}/suspend:
+    post:
+      tags: [Administration]
+      summary: Suspend a user and revoke sessions
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: User suspended
+        '400':
+          description: Administrator attempted to suspend their own account
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/admin/users/{id}/restore:
+    post:
+      tags: [Administration]
+      summary: Restore a suspended user
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: User restored
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/admin/models:
+    get:
+      tags: [Administration]
+      summary: List all model routes
+      security:
+        - sessionAuth: []
+      responses:
+        '200':
+          description: Model route catalog
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/admin/models/{id}:
+    patch:
+      tags: [Administration]
+      summary: Update model publication, pricing, or metadata
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                display_name:
+                  type: string
+                input_price_micros:
+                  type: integer
+                  minimum: 0
+                output_price_micros:
+                  type: integer
+                  minimum: 0
+                cached_input_price_micros:
+                  type: integer
+                  minimum: 0
+      responses:
+        '200':
+          description: Model updated
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/feedback:
+    post:
+      tags: [Usage]
+      summary: Automatically create a Syntropy GitHub issue from the current user
+      description: The server writes a delivery record and creates the issue with its configured GitHub token. The browser never receives the token.
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category, message]
+              properties:
+                category:
+                  type: string
+                  enum: [bug, feature, experience, other]
+                message:
+                  type: string
+                  minLength: 10
+                  maxLength: 4000
+                page_url:
+                  type: string
+                  maxLength: 500
+      responses:
+        '201':
+          description: Syntropy issue created; returns the feedback record and issue_url
+        '400':
+          description: Invalid category, message length, or page URL
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          description: The GitHub issue could not be created; the local record is marked failed
+        '503':
+          description: Syntropy issue reporting is not configured
+
+  /api/v1/admin/platform-connections:
+    get:
+      tags: [Administration]
+      summary: List administrator-owned platform channels
+      security:
+        - sessionAuth: []
+      responses:
+        '200':
+          description: Platform channels with routing priority and weight
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Administration]
+      summary: Create and verify a platform channel
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, label, api_key, base_url]
+              properties:
+                provider:
+                  type: string
+                  enum: [openai, deepseek]
+                label:
+                  type: string
+                api_key:
+                  type: string
+                base_url:
+                  type: string
+                  format: uri
+                priority:
+                  type: integer
+                  minimum: 0
+                  maximum: 1000
+                weight:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+      responses:
+        '201':
+          description: Platform channel verified and created
+        '400':
+          description: Invalid channel or routing settings
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/admin/platform-connections/{id}/routing:
+    patch:
+      tags: [Administration]
+      summary: Update a platform channel routing priority and weight
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [priority, weight]
+              properties:
+                priority:
+                  type: integer
+                  minimum: 0
+                  maximum: 1000
+                weight:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+      responses:
+        '200':
+          description: Routing settings updated
+        '400':
+          description: Invalid priority or weight
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/admin/feedback:
+    get:
+      tags: [Administration]
+      summary: List Syntropy issue delivery records and processing statistics
+      security:
+        - sessionAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, in_progress, resolved]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            maximum: 500
+      responses:
+        '200':
+          description: Issue delivery records, including external_issue_url and delivery_status, plus platform statistics
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/admin/feedback/{id}/retry:
+    post:
+      tags: [Administration]
+      summary: Retry a failed Syntropy GitHub issue delivery
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Issue already delivered or retried successfully
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          description: GitHub still rejected the issue request
+        '503':
+          description: Syntropy issue reporting is not configured
+
+  /api/v1/admin/feedback/{id}/status:
+    post:
+      tags: [Administration]
+      summary: Update the local follow-up status and internal note for a Syntropy issue record
+      security:
+        - sessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [open, in_progress, resolved]
+                admin_note:
+                  type: string
+                  maxLength: 2000
+      responses:
+        '200':
+          description: Feedback updated
+        '400':
+          description: Invalid status or note
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/admin/usage:
+    get:
+      tags: [Administration]
+      summary: Read cross-tenant usage summary, trends, breakdowns, and user rankings
+      security:
+        - sessionAuth: []
+      parameters:
+        - name: range
+          in: query
+          schema:
+            type: string
+            enum: [24h, 7d, 30d, 90d]
+            default: 30d
+        - name: user_limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Administrator usage overview without prompt or response bodies
+        '400':
+          description: Invalid time range
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/admin/request-logs:
+    get:
+      tags: [Administration]
+      summary: List recent cross-tenant model request logs
+      security:
+        - sessionAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            maximum: 500
+      responses:
+        '200':
+          description: Request logs without prompt or response bodies
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/admin/health:
+    get:
+      tags: [Administration]
+      summary: Read dependency health and platform stats
+      security:
+        - sessionAuth: []
+      responses:
+        '200':
+          description: Health report
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/admin/audit:
+    get:
+      tags: [Administration]
+      summary: List administrative and credential audit events
+      security:
+        - sessionAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            maximum: 500
+      responses:
+        '200':
+          description: Audit log entries
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: sk_syn_live_*
+    sessionAuth:
+      type: apiKey
+      in: cookie
+      name: syntropy_session
+
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema:
+        type: string
+    Range:
+      name: range
+      in: query
+      schema:
+        type: string
+        enum: [24h, 7d, 30d, 90d]
+        default: 30d
+    From:
+      name: from
+      in: query
+      schema:
+        type: string
+        format: date-time
+    To:
+      name: to
+      in: query
+      schema:
+        type: string
+        format: date-time
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [type, code, message, request_id]
+          properties:
+            type:
+              type: string
+            code:
+              type: string
+            message:
+              type: string
+            param:
+              type: string
+            request_id:
+              type: string
+
+    ModelList:
+      type: object
+      required: [object, data]
+      properties:
+        object:
+          type: string
+          example: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Model'
+
+    Model:
+      type: object
+      required: [id, object, created, owned_by]
+      properties:
+        id:
+          type: string
+          example: openai/gpt-5-codex
+        object:
+          type: string
+          example: model
+        created:
+          type: integer
+          format: int64
+        owned_by:
+          type: string
+          enum: [openai, deepseek]
+
+    ResponsesRequest:
+      type: object
+      required: [model, input]
+      additionalProperties: true
+      properties:
+        model:
+          type: string
+          example: openai/gpt-5-codex
+        input:
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: object
+                additionalProperties: true
+        stream:
+          type: boolean
+          default: false
+        max_output_tokens:
+          type: integer
+          minimum: 1
+
+    SessionContext:
+      type: object
+      required: [user, tenant, csrf_token, session]
+      properties:
+        user:
+          type: object
+          additionalProperties: true
+        tenant:
+          type: object
+          additionalProperties: true
+        csrf_token:
+          type: string
+        session:
+          type: object
+          additionalProperties: true
+
+    AccessKeyInput:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        allowed_models:
+          type: array
+          items:
+            type: string
+          description: Empty means all platform-enabled models.
+        monthly_budget_micros:
+          type: integer
+          format: int64
+          minimum: 0
+          nullable: true
+        rpm_limit:
+          type: integer
+          minimum: 1
+          maximum: 600
+          nullable: true
+        concurrency_limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    AccessKey:
+      type: object
+      additionalProperties: true
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        prefix:
+          type: string
+          description: Non-secret display prefix.
+        status:
+          type: string
+          enum: [active, expiring, expired, revoked]
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Missing, invalid, expired or revoked credential
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Authenticated principal lacks permission or has been suspended
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Resource not found in the current tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Resource state conflicts with the request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooLarge:
+      description: Request body exceeds the configured limit
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RateLimited:
+      description: Gateway rate or concurrency limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    BadGateway:
+      description: Provider unavailable
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    GatewayTimeout:
+      description: Provider request timed out
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

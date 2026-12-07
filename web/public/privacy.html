@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>隐私政策 · Syntropy Model Gateway</title>
+  <style>
+    :root { color-scheme: light; --ink:#0b1729; --muted:#5d6b7e; --line:#dde4ee; --brand:#155eef; --canvas:#f5f7fb; }
+    * { box-sizing: border-box; }
+    body { margin:0; color:var(--ink); background:var(--canvas); font:15px/1.8 "DM Sans","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif; }
+    header { border-bottom:1px solid var(--line); background:#09111f; color:#fff; }
+    .bar, main { width:min(920px, calc(100% - 64px)); margin:0 auto; }
+    .bar { min-height:76px; display:flex; align-items:center; justify-content:space-between; gap:24px; }
+    .brand { display:flex; align-items:center; gap:12px; color:#fff; text-decoration:none; font-weight:650; }
+    .brand img { width:38px; height:38px; border-radius:10px; }
+    .back { color:#c8d5e8; text-decoration:none; font-size:13px; }
+    main { margin-top:44px; margin-bottom:64px; padding:42px 48px; background:#fff; border:1px solid var(--line); border-radius:16px; box-shadow:0 14px 40px rgba(15,35,65,.06); }
+    h1 { margin:0 0 8px; font-size:32px; letter-spacing:-.03em; }
+    .updated { color:var(--muted); font-size:12px; }
+    h2 { margin:30px 0 8px; font-size:18px; }
+    p, li { color:#334155; }
+    ul { padding-left:22px; }
+    code { padding:2px 6px; border-radius:5px; background:#eef3fb; color:#1e4f9a; }
+    footer { margin-top:34px; padding-top:20px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; }
+    a { color:var(--brand); }
+  </style>
+</head>
+<body>
+  <header><div class="bar"><a class="brand" href="/"><img src="/mark.svg" alt="" />Syntropy Model Gateway</a><a class="back" href="/login">返回登录</a></div></header>
+  <main>
+    <h1>隐私政策</h1>
+    <div class="updated">更新日期：2026-12-04</div>
+    <p>Syntropy Model Gateway 为已登录用户提供模型连接、访问密钥和用量管理。本政策说明控制台会处理哪些数据以及处理目的。</p>
+    <h2>我们处理的数据</h2>
+    <ul>
+      <li>通过 GitHub 或 Google OAuth 获得的账号标识、邮箱、显示名称和已验证邮箱状态。</li>
+      <li>登录会话、IP 地址哈希、浏览器 User-Agent、登录时间和安全审计事件。</li>
+      <li>你主动绑定的模型 Provider 配置。Provider API Key 使用加密密钥保存，控制台不会再次展示完整值。</li>
+      <li>请求元数据，包括时间、模型、状态码、延迟、Token 用量和费用。网关默认不记录请求正文。</li>
+    </ul>
+    <h2>使用目的</h2>
+    <p>这些数据用于身份认证、提供模型网关服务、执行访问策略与预算限制、排查故障、防止滥用和展示用量统计。</p>
+    <h2>第三方服务</h2>
+    <p>登录流程会与 GitHub 或 Google 交换必要的授权信息。模型请求会发送到你自行配置的 Provider。我们不会把 Provider Key 用于其他租户，也不会将其发送给登录服务商。</p>
+    <h2>保存与安全</h2>
+    <p>账号数据在账号存续期间保存，安全审计和请求元数据按运维需要保留。Provider Key 使用 AES-GCM 加密，浏览器会话使用 HttpOnly Cookie，访问密钥只保存不可逆摘要。</p>
+    <h2>你的选择</h2>
+    <p>你可以删除 Provider 连接、撤销访问密钥和退出登录。需要更正、导出或删除账号数据时，请联系 <a href="mailto:jacks001314@gmail.com">jacks001314@gmail.com</a>。</p>
+    <h2>联系方式</h2>
+    <p>数据控制与支持联系邮箱：<a href="mailto:jacks001314@gmail.com">jacks001314@gmail.com</a>。</p>
+    <footer>本页面说明当前公网控制台的数据处理方式。若服务范围发生变化，我们会同步更新本政策。</footer>
+  </main>
+</body>
+</html>

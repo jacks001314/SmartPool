@@ -1,0 +1,468 @@
+package connections
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/syntropy/model-gateway/internal/apperr"
+	"github.com/syntropy/model-gateway/internal/credentials"
+	"github.com/syntropy/model-gateway/internal/ids"
+	"github.com/syntropy/model-gateway/internal/policy"
+	"github.com/syntropy/model-gateway/internal/providerengine"
+	"github.com/syntropy/model-gateway/internal/secure"
+	"github.com/syntropy/model-gateway/internal/store"
+)
+
+type Service struct {
+	store       store.Store
+	credentials *credentials.Service
+	engine      providerengine.Engine
+	baseURLs    map[string]string
+	urlPolicy   policy.URLPolicy
+	now         func() time.Time
+}
+
+type CreateInput struct {
+	Provider string
+	Label    string
+	APIKey   string
+	BaseURL  string
+	Scope    string
+	Priority int
+	Weight   int
+}
+
+type UpdateInput struct {
+	Label   string
+	BaseURL string
+	Enabled bool
+}
+
+func New(st store.Store, creds *credentials.Service, engine providerengine.Engine, allowPrivate bool) (*Service, error) {
+	service := &Service{
+		store:       st,
+		credentials: creds,
+		engine:      engine,
+		baseURLs:    map[string]string{},
+		urlPolicy:   policy.URLPolicy{AllowPrivate: allowPrivate},
+		now:         func() time.Time { return time.Now().UTC() },
+	}
+	if provider, ok := engine.(providerengine.BaseURLProvider); ok {
+		for _, name := range []string{"openai", "deepseek"} {
+			baseURL, err := provider.BaseURL(name)
+			if err != nil {
+				return nil, err
+			}
+			service.baseURLs[name] = strings.TrimRight(baseURL, "/")
+		}
+	}
+	return service, nil
+}
+
+func (s *Service) Create(ctx context.Context, tenantID, userID string, input CreateInput) (*store.ProviderConnection, error) {
+	scope := strings.TrimSpace(input.Scope)
+	if scope == "" {
+		scope = store.ConnectionScopeUser
+	}
+	if scope != store.ConnectionScopeUser && scope != store.ConnectionScopePlatform {
+		return nil, apperr.WithParam(400, "invalid_scope", "Invalid provider connection scope.", "scope")
+	}
+	provider := strings.ToLower(strings.TrimSpace(input.Provider))
+	if provider != "openai" && provider != "deepseek" {
+		return nil, apperr.WithParam(400, "unsupported_provider", "Choose OpenAI or DeepSeek.", "provider")
+	}
+	label, err := normalizeLabel(input.Label)
+	if err != nil {
+		return nil, apperr.WithParam(400, "invalid_label", "Connection name must be between 1 and 100 characters.", "label")
+	}
+	baseURL, err := s.allowedBaseURL(provider, input.BaseURL)
+	if err != nil {
+		return nil, apperr.WithParam(400, "base_url_not_allowed", "Use a public HTTPS provider URL ending in /v1.", "base_url")
+	}
+	if err := credentials.ValidateSecret(input.APIKey); err != nil {
+		return nil, apperr.WithParam(400, "invalid_api_key", "Enter a valid provider API key.", "api_key")
+	}
+	if input.Priority < 0 || input.Priority > 1000 {
+		return nil, apperr.WithParam(400, "invalid_priority", "Routing priority must be between 0 and 1000.", "priority")
+	}
+	weight := input.Weight
+	if weight == 0 {
+		weight = 1
+	}
+	if weight < 1 || weight > 100 {
+		return nil, apperr.WithParam(400, "invalid_weight", "Routing weight must be between 1 and 100.", "weight")
+	}
+	connectionID := ids.New("con_")
+	models, err := s.engine.Models(ctx, providerengine.Credential{
+		TenantID:     tenantID,
+		ConnectionID: connectionID,
+		Provider:     provider,
+		BaseURL:      baseURL,
+		APIKey:       strings.TrimSpace(input.APIKey),
+	})
+	if err != nil {
+		return nil, validationError(err)
+	}
+	models = normalizeModelIDs(provider, models)
+	if len(models) == 0 {
+		return nil, apperr.New(502, "provider_unavailable", "The provider returned an empty model list.")
+	}
+	ciphertext, nonce, version, err := s.credentials.Encrypt(tenantID, connectionID, provider, input.APIKey)
+	if err != nil {
+		return nil, apperr.ErrInternal
+	}
+	now := s.now()
+	connection := &store.ProviderConnection{
+		ID:                   connectionID,
+		TenantID:             tenantID,
+		UserID:               userID,
+		Scope:                scope,
+		Provider:             provider,
+		Label:                label,
+		AuthKind:             "api_key",
+		BaseURL:              baseURL,
+		EncryptedSecret:      ciphertext,
+		SecretNonce:          nonce,
+		EncryptionKeyVersion: version,
+		SecretPrefix:         credentials.MaskPrefix(input.APIKey),
+		SecretLast4:          secure.SecretLast4(strings.TrimSpace(input.APIKey)),
+		Status:               store.ConnectionActive,
+		Enabled:              true,
+		RoutingPriority:      input.Priority,
+		RoutingWeight:        weight,
+		LastVerifiedAt:       &now,
+		CreatedAt:            now,
+		UpdatedAt:            now,
+	}
+	if err := s.store.CreateConnection(ctx, connection); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			return nil, apperr.New(409, "connection_conflict", "The model connection could not be created.")
+		}
+		return nil, apperr.ErrInternal
+	}
+	if err := s.store.ReplaceConnectionModels(ctx, connection.ID, models, now); err != nil {
+		_ = s.store.DeleteConnection(ctx, tenantID, connection.ID, now)
+		return nil, apperr.ErrInternal
+	}
+	s.audit(ctx, userID, "connection.created", connection.ID, "Provider connection created.")
+	return safeConnection(connection), nil
+}
+
+func (s *Service) List(ctx context.Context, tenantID string) ([]store.ProviderConnection, error) {
+	items, err := s.store.ListConnections(ctx, tenantID)
+	if err != nil {
+		return nil, apperr.ErrInternal
+	}
+	for index := range items {
+		items[index] = *safeConnection(&items[index])
+	}
+	return items, nil
+}
+
+func (s *Service) ListPlatform(ctx context.Context) ([]store.ProviderConnection, error) {
+	items, err := s.store.ListPlatformConnections(ctx)
+	if err != nil {
+		return nil, apperr.ErrInternal
+	}
+	for index := range items {
+		items[index] = *safeConnection(&items[index])
+	}
+	return items, nil
+}
+
+func (s *Service) UpdateRouting(ctx context.Context, tenantID, userID, id string, priority, weight int) (*store.ProviderConnection, error) {
+	connection, err := s.GetPlatform(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if priority < 0 || priority > 1000 {
+		return nil, apperr.WithParam(400, "invalid_priority", "Routing priority must be between 0 and 1000.", "priority")
+	}
+	if weight < 1 || weight > 100 {
+		return nil, apperr.WithParam(400, "invalid_weight", "Routing weight must be between 1 and 100.", "weight")
+	}
+	if err := s.store.UpdateConnectionRouting(ctx, connection.ID, priority, weight, s.now()); err != nil {
+		return nil, apperr.ErrInternal
+	}
+	s.audit(ctx, userID, "connection.routing_updated", connection.ID, "Provider connection routing updated.")
+	return s.GetPlatform(ctx, tenantID, id)
+}
+
+func (s *Service) GetPlatform(ctx context.Context, tenantID, id string) (*store.ProviderConnection, error) {
+	connection, err := s.Get(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if connection.Scope != store.ConnectionScopePlatform {
+		return nil, apperr.ErrNotFound
+	}
+	return connection, nil
+}
+
+func (s *Service) Get(ctx context.Context, tenantID, id string) (*store.ProviderConnection, error) {
+	connection, err := s.store.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, apperr.ErrNotFound
+		}
+		return nil, apperr.ErrInternal
+	}
+	return safeConnection(connection), nil
+}
+
+func (s *Service) Update(ctx context.Context, tenantID, userID, id string, input UpdateInput) (*store.ProviderConnection, error) {
+	connection, err := s.store.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return nil, apperr.ErrNotFound
+	}
+	label, err := normalizeLabel(input.Label)
+	if err != nil {
+		return nil, apperr.WithParam(400, "invalid_label", "Connection name must be between 1 and 100 characters.", "label")
+	}
+	baseURL, err := s.allowedBaseURL(connection.Provider, input.BaseURL)
+	if err != nil {
+		return nil, apperr.WithParam(400, "base_url_not_allowed", "Use a public HTTPS provider URL ending in /v1.", "base_url")
+	}
+	now := s.now()
+	if input.Enabled && connection.Status != store.ConnectionActive {
+		secret, err := s.credentials.Decrypt(*connection)
+		if err != nil {
+			return nil, apperr.New(409, "credential_unavailable", "The stored credential cannot be used.")
+		}
+		models, err := s.engine.Models(ctx, providerengine.Credential{
+			TenantID: tenantID, ConnectionID: connection.ID, Provider: connection.Provider,
+			BaseURL: baseURL, APIKey: secret,
+		})
+		if err != nil {
+			return nil, validationError(err)
+		}
+		models = normalizeModelIDs(connection.Provider, models)
+		if len(models) == 0 {
+			return nil, apperr.New(502, "provider_unavailable", "The provider returned an empty model list.")
+		}
+		if err := s.store.ReplaceConnectionModels(ctx, connection.ID, models, now); err != nil {
+			return nil, apperr.ErrInternal
+		}
+		if err := s.store.SetConnectionStatus(ctx, tenantID, id, store.ConnectionActive, true, &now, "", now); err != nil {
+			return nil, apperr.ErrInternal
+		}
+	}
+	if err := s.store.UpdateConnection(ctx, tenantID, id, store.ConnectionUpdate{
+		Label: label, BaseURL: baseURL, Enabled: input.Enabled,
+	}, now); err != nil {
+		return nil, apperr.ErrInternal
+	}
+	if !input.Enabled {
+		if err := s.store.SetConnectionStatus(ctx, tenantID, id, store.ConnectionDisabled, false, connection.LastVerifiedAt, "", now); err != nil {
+			return nil, apperr.ErrInternal
+		}
+	}
+	s.audit(ctx, userID, "connection.updated", id, "Provider connection settings updated.")
+	updated, err := s.store.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return nil, apperr.ErrInternal
+	}
+	return safeConnection(updated), nil
+}
+
+func (s *Service) Verify(ctx context.Context, tenantID, userID, id string) (*store.ProviderConnection, error) {
+	connection, err := s.store.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return nil, apperr.ErrNotFound
+	}
+	secret, err := s.credentials.Decrypt(*connection)
+	if err != nil {
+		return nil, apperr.New(409, "credential_unavailable", "The stored credential cannot be used.")
+	}
+	now := s.now()
+	models, verifyErr := s.engine.Models(ctx, providerengine.Credential{
+		TenantID: tenantID, ConnectionID: connection.ID, Provider: connection.Provider,
+		BaseURL: connection.BaseURL, APIKey: secret,
+	})
+	if verifyErr == nil && len(models) == 0 {
+		verifyErr = &providerengine.Error{Status: 502, Code: "provider_unavailable", Message: "The provider returned an empty model list."}
+	}
+	if verifyErr != nil {
+		_ = s.store.SetConnectionStatus(ctx, tenantID, id, store.ConnectionNeedsAttention, true, &now, errorClass(verifyErr), now)
+		s.audit(ctx, userID, "connection.verification_failed", id, "Provider connection verification failed.")
+		return nil, validationError(verifyErr)
+	}
+	if err := s.store.ReplaceConnectionModels(ctx, connection.ID, normalizeModelIDs(connection.Provider, models), now); err != nil {
+		return nil, apperr.ErrInternal
+	}
+	if err := s.store.SetConnectionStatus(ctx, tenantID, id, store.ConnectionActive, true, &now, "", now); err != nil {
+		return nil, apperr.ErrInternal
+	}
+	s.audit(ctx, userID, "connection.verified", id, "Provider connection verified.")
+	updated, err := s.store.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return nil, apperr.ErrInternal
+	}
+	return safeConnection(updated), nil
+}
+
+func (s *Service) RotateSecret(ctx context.Context, tenantID, userID, id, apiKey string) (*store.ProviderConnection, error) {
+	connection, err := s.store.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return nil, apperr.ErrNotFound
+	}
+	if err := credentials.ValidateSecret(apiKey); err != nil {
+		return nil, apperr.WithParam(400, "invalid_api_key", "Enter a valid provider API key.", "api_key")
+	}
+	models, err := s.engine.Models(ctx, providerengine.Credential{
+		TenantID: tenantID, ConnectionID: connection.ID, Provider: connection.Provider,
+		BaseURL: connection.BaseURL, APIKey: strings.TrimSpace(apiKey),
+	})
+	if err != nil {
+		return nil, validationError(err)
+	}
+	models = normalizeModelIDs(connection.Provider, models)
+	if len(models) == 0 {
+		return nil, apperr.New(502, "provider_unavailable", "The provider returned an empty model list.")
+	}
+	ciphertext, nonce, version, err := s.credentials.Encrypt(tenantID, connection.ID, connection.Provider, apiKey)
+	if err != nil {
+		return nil, apperr.ErrInternal
+	}
+	now := s.now()
+	if err := s.store.RotateConnectionSecret(ctx, tenantID, id, ciphertext, nonce, version,
+		credentials.MaskPrefix(apiKey), secure.SecretLast4(strings.TrimSpace(apiKey)), now); err != nil {
+		return nil, apperr.ErrInternal
+	}
+	if err := s.store.ReplaceConnectionModels(ctx, connection.ID, models, now); err != nil {
+		return nil, apperr.ErrInternal
+	}
+	s.audit(ctx, userID, "connection.rotated", id, "Provider credential rotated.")
+	updated, err := s.store.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return nil, apperr.ErrInternal
+	}
+	return safeConnection(updated), nil
+}
+
+func (s *Service) Disable(ctx context.Context, tenantID, userID, id string) error {
+	connection, err := s.store.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return apperr.ErrNotFound
+	}
+	if err := s.store.SetConnectionStatus(ctx, tenantID, id, store.ConnectionDisabled, false, connection.LastVerifiedAt, "", s.now()); err != nil {
+		return apperr.ErrInternal
+	}
+	s.audit(ctx, userID, "connection.disabled", id, "Provider connection disabled.")
+	return nil
+}
+
+func (s *Service) Delete(ctx context.Context, tenantID, userID, id string) error {
+	if err := s.store.DeleteConnection(ctx, tenantID, id, s.now()); err != nil {
+		return apperr.ErrNotFound
+	}
+	s.audit(ctx, userID, "connection.deleted", id, "Provider connection and encrypted credential deleted.")
+	return nil
+}
+
+func (s *Service) Models(ctx context.Context, tenantID, id string) ([]string, error) {
+	connection, err := s.store.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return nil, apperr.ErrNotFound
+	}
+	secret, err := s.credentials.Decrypt(*connection)
+	if err != nil {
+		return nil, apperr.New(409, "credential_unavailable", "The stored credential cannot be used.")
+	}
+	models, err := s.engine.Models(ctx, providerengine.Credential{
+		TenantID: tenantID, ConnectionID: connection.ID, Provider: connection.Provider,
+		BaseURL: connection.BaseURL, APIKey: secret,
+	})
+	if err != nil {
+		return nil, validationError(err)
+	}
+	models = normalizeModelIDs(connection.Provider, models)
+	if err := s.store.ReplaceConnectionModels(ctx, connection.ID, models, s.now()); err != nil {
+		return nil, apperr.ErrInternal
+	}
+	return models, nil
+}
+
+func normalizeModelIDs(provider string, raw []string) []string {
+	seen := make(map[string]struct{}, len(raw))
+	models := make([]string, 0, len(raw))
+	for _, value := range raw {
+		modelID := strings.TrimSpace(value)
+		providerPrefix := provider + "/"
+		if len(modelID) >= len(providerPrefix) && strings.EqualFold(modelID[:len(providerPrefix)], providerPrefix) {
+			modelID = strings.TrimSpace(modelID[len(providerPrefix):])
+		}
+		if modelID == "" {
+			continue
+		}
+		if _, exists := seen[modelID]; exists {
+			continue
+		}
+		seen[modelID] = struct{}{}
+		models = append(models, modelID)
+	}
+	sort.Strings(models)
+	return models
+}
+
+func (s *Service) allowedBaseURL(provider, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		raw = s.baseURLs[provider]
+	}
+	normalized, err := s.urlPolicy.Normalize(provider, raw)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(normalized, "/"), nil
+}
+
+func (s *Service) audit(ctx context.Context, userID, action, targetID, summary string) {
+	_ = s.store.CreateAuditLog(ctx, &store.AuditLog{
+		ID: ids.New("aud_"), ActorUserID: userID, Action: action, TargetType: "provider_connection",
+		TargetID: targetID, Summary: summary, CreatedAt: s.now(),
+	})
+}
+
+func normalizeLabel(raw string) (string, error) {
+	label := strings.TrimSpace(raw)
+	if label == "" || utf8.RuneCountInString(label) > 100 || strings.ContainsAny(label, "\r\n\x00") {
+		return "", errors.New("invalid label")
+	}
+	return label, nil
+}
+
+func validationError(err error) error {
+	if providerErr := providerengine.As(err); providerErr != nil {
+		status := 400
+		code := "provider_validation_failed"
+		if providerErr.Code == "provider_auth_failed" {
+			status = 422
+			code = "provider_auth_failed"
+		}
+		if providerErr.Code == "gateway_timeout" {
+			status = 504
+			code = "gateway_timeout"
+		}
+		return apperr.New(status, code, providerErr.Message)
+	}
+	return apperr.New(400, "provider_validation_failed", "The provider credential could not be verified.")
+}
+
+func errorClass(err error) string {
+	if providerErr := providerengine.As(err); providerErr != nil {
+		return providerErr.Code
+	}
+	return "provider_validation_failed"
+}
+
+func safeConnection(connection *store.ProviderConnection) *store.ProviderConnection {
+	copy := *connection
+	copy.EncryptedSecret = nil
+	copy.SecretNonce = nil
+	return &copy
+}
