@@ -109,6 +109,35 @@ func TestBifrostDeepSeekResponsesUseChatAdapter(t *testing.T) {
 	}
 }
 
+func TestBifrostCustomProviderUsesOpenAIAdapter(t *testing.T) {
+	t.Parallel()
+	server := newBifrostTestServer(t)
+	defer server.Close()
+	engine, err := New(context.Background(), Config{
+		OpenAIBaseURL: server.URL, DeepSeekBaseURL: server.URL,
+		AllowPrivate: true, Timeout: 5 * time.Second, StreamIdle: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer engine.Close()
+
+	result, err := engine.Responses(context.Background(), providerengine.Credential{
+		ConnectionID: "conn_custom", Provider: "my-relay", BaseURL: server.URL,
+		Model: "custom-model", APIKey: "test-key-custom",
+	}, json.RawMessage(`{"input":"hello custom"}`), "my-relay/custom-model")
+	if err != nil {
+		t.Fatalf("Responses: %v", err)
+	}
+	var response map[string]any
+	if err := json.Unmarshal(result.Body, &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response["model"] != "my-relay/custom-model" {
+		t.Fatalf("public model was not restored: %v", response["model"])
+	}
+}
+
 func TestBifrostDeepSeekResponsesStreamUsesChatAdapter(t *testing.T) {
 	t.Parallel()
 	server := newBifrostTestServer(t)

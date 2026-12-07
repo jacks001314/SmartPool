@@ -417,6 +417,77 @@ func TestConnectionAcceptsPublicCompatibleBaseURL(t *testing.T) {
 	}
 }
 
+func TestConnectionAcceptsPrivateProviderURLWhenEnabled(t *testing.T) {
+	env := newTestEnv(t)
+	status, body, _ := env.requestJSON(t, http.MethodPost, env.console.URL+"/api/v1/connections", map[string]any{
+		"provider": "local-relay", "label": "Local relay", "api_key": "sk-test-super-secret",
+		"base_url": "http://127.0.0.1:46001/v1",
+	}, env.mutationHeaders())
+	if status != http.StatusCreated {
+		t.Fatalf("create private provider status=%d body=%v", status, body)
+	}
+	connection, _ := body["connection"].(map[string]any)
+	if connection["baseUrl"] != "http://127.0.0.1:46001/v1" {
+		t.Fatalf("private Base URL was not preserved: %v", connection["baseUrl"])
+	}
+}
+
+func TestCustomProviderConnectionAndModelRoute(t *testing.T) {
+	env := newTestEnv(t)
+	status, body, _ := env.requestJSON(t, http.MethodPost, env.console.URL+"/api/v1/connections", map[string]any{
+		"provider": "my-relay", "label": "Custom relay", "api_key": "sk-test-super-secret",
+		"base_url": "https://relay.example.com/custom/v1",
+	}, env.mutationHeaders())
+	if status != http.StatusCreated {
+		t.Fatalf("create custom provider status=%d body=%v", status, body)
+	}
+	connection, _ := body["connection"].(map[string]any)
+	if connection["provider"] != "my-relay" {
+		t.Fatalf("custom provider ID was not preserved: %v", connection)
+	}
+	enabled, _ := connection["enabledModels"].([]any)
+	found := false
+	for _, modelID := range enabled {
+		if modelID == "my-relay/gpt-5-codex" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("custom provider model was not exposed: %v", enabled)
+	}
+
+	status, body, _ = env.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/models", nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list custom models status=%d body=%v", status, body)
+	}
+	items, _ := body["data"].([]any)
+	found = false
+	for _, item := range items {
+		model, _ := item.(map[string]any)
+		if model["id"] == "my-relay/gpt-5-codex" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("custom provider model missing from catalog: %v", items)
+	}
+
+	status, body, raw := env.requestJSON(t, http.MethodPost, env.console.URL+"/api/v1/access-keys", map[string]any{
+		"name": "Custom relay key", "allowed_models": []string{"my-relay/gpt-5-codex"},
+		"rpm_limit": 60, "concurrency_limit": 2,
+	}, env.mutationHeaders())
+	if status != http.StatusCreated {
+		t.Fatalf("create custom key status=%d body=%v raw=%s", status, body, raw)
+	}
+	secret, _ := body["secret"].(string)
+	status, body, raw, _ = env.gatewayRequest(t, map[string]any{
+		"model": "my-relay/gpt-5-codex", "input": "Use the custom model",
+	}, secret)
+	if status != http.StatusOK || body["model"] != "my-relay/gpt-5-codex" {
+		t.Fatalf("custom model response status=%d body=%s", status, raw)
+	}
+}
+
 func TestMultipleConnectionsAndProvidersCanCoexist(t *testing.T) {
 	env := newTestEnv(t)
 	connections := []map[string]any{

@@ -3,6 +3,7 @@ package connections
 import (
 	"context"
 	"errors"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -42,6 +43,8 @@ type UpdateInput struct {
 	Enabled bool
 }
 
+var providerIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,47}$`)
+
 func New(st store.Store, creds *credentials.Service, engine providerengine.Engine, allowPrivate bool) (*Service, error) {
 	service := &Service{
 		store:       st,
@@ -71,9 +74,9 @@ func (s *Service) Create(ctx context.Context, tenantID, userID string, input Cre
 	if scope != store.ConnectionScopeUser && scope != store.ConnectionScopePlatform {
 		return nil, apperr.WithParam(400, "invalid_scope", "Invalid provider connection scope.", "scope")
 	}
-	provider := strings.ToLower(strings.TrimSpace(input.Provider))
-	if provider != "openai" && provider != "deepseek" {
-		return nil, apperr.WithParam(400, "unsupported_provider", "Choose OpenAI or DeepSeek.", "provider")
+	provider, err := normalizeProviderID(input.Provider)
+	if err != nil {
+		return nil, apperr.WithParam(400, "invalid_provider", "Provider ID must start with a lowercase letter and contain only lowercase letters, numbers, dots, underscores or hyphens.", "provider")
 	}
 	label, err := normalizeLabel(input.Label)
 	if err != nil {
@@ -81,7 +84,7 @@ func (s *Service) Create(ctx context.Context, tenantID, userID string, input Cre
 	}
 	baseURL, err := s.allowedBaseURL(provider, input.BaseURL)
 	if err != nil {
-		return nil, apperr.WithParam(400, "base_url_not_allowed", "Use a public HTTPS provider URL ending in /v1.", "base_url")
+		return nil, apperr.WithParam(400, "base_url_not_allowed", baseURLValidationMessage(err), "base_url")
 	}
 	if err := credentials.ValidateSecret(input.APIKey); err != nil {
 		return nil, apperr.WithParam(400, "invalid_api_key", "Enter a valid provider API key.", "api_key")
@@ -225,7 +228,7 @@ func (s *Service) Update(ctx context.Context, tenantID, userID, id string, input
 	}
 	baseURL, err := s.allowedBaseURL(connection.Provider, input.BaseURL)
 	if err != nil {
-		return nil, apperr.WithParam(400, "base_url_not_allowed", "Use a public HTTPS provider URL ending in /v1.", "base_url")
+		return nil, apperr.WithParam(400, "base_url_not_allowed", baseURLValidationMessage(err), "base_url")
 	}
 	now := s.now()
 	if input.Enabled && connection.Status != store.ConnectionActive {
@@ -390,11 +393,19 @@ func (s *Service) Models(ctx context.Context, tenantID, id string) ([]string, er
 func normalizeModelIDs(provider string, raw []string) []string {
 	seen := make(map[string]struct{}, len(raw))
 	models := make([]string, 0, len(raw))
+	prefixes := []string{provider + "/"}
+	if provider != "openai" && provider != "deepseek" {
+		// Custom providers use the OpenAI wire adapter. Bifrost prefixes the
+		// discovered model ID with that adapter name.
+		prefixes = append(prefixes, "openai/")
+	}
 	for _, value := range raw {
 		modelID := strings.TrimSpace(value)
-		providerPrefix := provider + "/"
-		if len(modelID) >= len(providerPrefix) && strings.EqualFold(modelID[:len(providerPrefix)], providerPrefix) {
-			modelID = strings.TrimSpace(modelID[len(providerPrefix):])
+		for _, providerPrefix := range prefixes {
+			if len(modelID) >= len(providerPrefix) && strings.EqualFold(modelID[:len(providerPrefix)], providerPrefix) {
+				modelID = strings.TrimSpace(modelID[len(providerPrefix):])
+				break
+			}
 		}
 		if modelID == "" {
 			continue
@@ -407,6 +418,26 @@ func normalizeModelIDs(provider string, raw []string) []string {
 	}
 	sort.Strings(models)
 	return models
+}
+
+func normalizeProviderID(raw string) (string, error) {
+	provider := strings.ToLower(strings.TrimSpace(raw))
+	if !providerIDPattern.MatchString(provider) {
+		return "", errors.New("invalid provider ID")
+	}
+	return provider, nil
+}
+
+func baseURLValidationMessage(err error) string {
+	message := err.Error()
+	if errors.Is(err, policy.ErrUnsafeURL) {
+		message = strings.TrimPrefix(message, policy.ErrUnsafeURL.Error()+":")
+		message = strings.TrimSpace(message)
+	}
+	if message == "" {
+		return "Provider Base URL is not allowed."
+	}
+	return "Provider Base URL is not allowed: " + strings.TrimSuffix(message, ".") + "."
 }
 
 func (s *Service) allowedBaseURL(provider, raw string) (string, error) {

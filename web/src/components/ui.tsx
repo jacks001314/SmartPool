@@ -28,6 +28,7 @@ import type {
   Provider,
   ToastMessage,
 } from '../types'
+import { providerLabel } from '../data'
 
 export const cx = (...classes: Array<string | false | null | undefined>) =>
   classes.filter(Boolean).join(' ')
@@ -62,12 +63,13 @@ export function ProviderMark({
   provider: Provider
   size?: 'sm' | 'md' | 'lg'
 }) {
+  const visualProvider = provider === 'openai' || provider === 'deepseek' ? provider : 'custom'
   return (
     <span
-      className={cx('provider-mark', `provider-mark--${provider}`, `provider-mark--${size}`)}
+      className={cx('provider-mark', `provider-mark--${visualProvider}`, `provider-mark--${size}`)}
       aria-hidden="true"
     >
-      {provider === 'openai' ? 'O' : 'D'}
+      {providerLabel(provider).charAt(0).toUpperCase() || 'C'}
     </span>
   )
 }

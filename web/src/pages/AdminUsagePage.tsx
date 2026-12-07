@@ -21,7 +21,7 @@ import {
   PageHeader,
   StatusDot,
 } from '../components/ui'
-import { providerLabels } from '../data'
+import { providerLabel } from '../data'
 import type { TrendPoint } from '../types'
 
 const chartColors = ['#155EEF', '#36BFFA', '#12B76A', '#F79009', '#98A2B3', '#7A5AF8']
@@ -97,7 +97,7 @@ export function AdminUsagePage({
   const modelItems = breakdownChartItems(overview.models, summary.requests)
   const providerItems = breakdownChartItems(overview.providers, summary.requests).map((item) => ({
     ...item,
-    model: providerLabels[item.model as keyof typeof providerLabels] ?? overview.providers.find((provider) => provider.key === item.model)?.label ?? item.model,
+    model: providerLabel(item.model) || overview.providers.find((provider) => provider.key === item.model)?.label || item.model,
   }))
 
   function exportUsers() {

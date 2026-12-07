@@ -35,8 +35,11 @@ import {
   TextInput,
 } from '../components/ui'
 import { api } from '../api'
-import { BASE_URL, providerLabels } from '../data'
+import { BASE_URL, providerLabel } from '../data'
 import type { ConnectionStatus, ModelConnection, ModelOption, Provider, ProviderTemplate } from '../types'
+
+const builtInProviders = new Set(['openai', 'deepseek'])
+const providerIDPattern = /^[a-z][a-z0-9._-]{0,47}$/
 
 export function ConnectionsPage({
   connections,
@@ -78,7 +81,7 @@ export function ConnectionsPage({
       const matchesSearch =
         !query ||
         connection.name.toLowerCase().includes(query) ||
-        providerLabels[connection.provider].toLowerCase().includes(query)
+        providerLabel(connection.provider).toLowerCase().includes(query)
       const matchesStatus = statusFilter === 'all' || connection.status === statusFilter
       return matchesSearch && matchesStatus
     })
@@ -270,7 +273,7 @@ export function ConnectionsPage({
                           >
                             {connection.name}
                           </button>
-                          <span>{providerLabels[connection.provider]}</span>
+                          <span>{providerLabel(connection.provider)}</span>
                         </div>
                       </div>
                     </td>
@@ -379,6 +382,8 @@ function ConnectionFormDrawer({
   onSave: (connection: ModelConnection) => void
 }) {
   const [provider, setProvider] = useState<Provider>(connection?.provider ?? 'openai')
+  const [customProvider, setCustomProvider] = useState(false)
+  const [customProviderID, setCustomProviderID] = useState('')
   const [name, setName] = useState(connection?.name ?? '我的 OpenAI')
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState(connection?.baseUrl ?? providerBaseURLs?.openai ?? 'https://api.openai.com/v1')
@@ -390,18 +395,34 @@ function ConnectionFormDrawer({
   useEffect(() => {
     if (!open) return
     const nextProvider = connection?.provider ?? 'openai'
-    setProvider(nextProvider)
-    setName(connection?.name ?? `我的 ${providerLabels[nextProvider]}`)
+    const nextIsCustom = !builtInProviders.has(nextProvider)
+    setProvider(nextIsCustom ? 'openai' : nextProvider)
+    setCustomProvider(nextIsCustom)
+    setCustomProviderID(nextIsCustom ? nextProvider : '')
+    setName(connection?.name ?? `我的 ${providerLabel(nextProvider)}`)
     setApiKey('')
-    setBaseUrl(connection?.baseUrl ?? providerBaseURLs?.[nextProvider] ?? 'https://api.openai.com/v1')
+    const defaultBaseURL = nextIsCustom
+      ? ''
+      : providerBaseURLs?.[nextProvider] ?? (nextProvider === 'openai' ? 'https://api.openai.com/v1' : 'https://api.deepseek.com/v1')
+    setBaseUrl(connection?.baseUrl ?? defaultBaseURL)
     setEnabled(connection?.status !== 'disabled')
     setErrors({})
     setFormError('')
   }, [open, connection])
 
-  function resetForProvider(nextProvider: Provider) {
+  function resetForProvider(nextProvider: Provider | 'custom') {
+    if (nextProvider === 'custom') {
+      setProvider('openai')
+      setCustomProvider(true)
+      setCustomProviderID('')
+      setName('我的自定义上游')
+      setBaseUrl('')
+      return
+    }
     setProvider(nextProvider)
-    setName(`我的 ${providerLabels[nextProvider]}`)
+    setCustomProvider(false)
+    setCustomProviderID('')
+    setName(`我的 ${providerLabel(nextProvider)}`)
     setBaseUrl(providerBaseURLs?.[nextProvider] ?? (nextProvider === 'openai' ? 'https://api.openai.com/v1' : 'https://api.deepseek.com/v1'))
   }
 
@@ -409,6 +430,9 @@ function ConnectionFormDrawer({
     event.preventDefault()
     const nextErrors: Record<string, string> = {}
     if (!name.trim()) nextErrors.name = '请输入便于识别的连接名称。'
+    if (customProvider && !providerIDPattern.test(customProviderID.trim().toLowerCase())) {
+      nextErrors.provider = 'Provider ID 必须以小写字母开头，仅使用小写字母、数字、点、下划线和短横线。'
+    }
     if (!connection && apiKey.trim().length < 12) nextErrors.apiKey = '请输入有效的 Provider API Key。'
     if (connection && apiKey && apiKey.trim().length < 12) nextErrors.apiKey = '新的 API Key 格式不正确。'
     if (!/^https?:\/\//.test(baseUrl)) nextErrors.baseUrl = 'Base URL 必须使用 HTTP 或 HTTPS。'
@@ -421,7 +445,7 @@ function ConnectionFormDrawer({
       let saved: ModelConnection
       if (!connection) {
         saved = (await api.createConnection({
-          provider,
+          provider: customProvider ? customProviderID.trim().toLowerCase() : provider,
           label: name.trim(),
           api_key: apiKey.trim(),
           base_url: baseUrl,
@@ -482,17 +506,47 @@ function ConnectionFormDrawer({
               <button
                 type="button"
                 key={item}
-                className={provider === item ? 'is-selected' : undefined}
+                className={!customProvider && provider === item ? 'is-selected' : undefined}
                 disabled={Boolean(connection)}
                 onClick={() => resetForProvider(item)}
               >
                 <ProviderMark provider={item} size="lg" />
-                <span><strong>{providerLabels[item]}</strong><small>{item === 'openai' ? 'OpenAI 兼容协议' : 'DeepSeek 协议'}</small></span>
-                {provider === item && <CheckCircle size={18} weight="fill" />}
+                <span><strong>{providerLabel(item)}</strong><small>{item === 'openai' ? 'OpenAI 兼容协议' : 'DeepSeek 协议'}</small></span>
+                {!customProvider && provider === item && <CheckCircle size={18} weight="fill" />}
               </button>
             ))}
+            <button
+              type="button"
+              className={customProvider ? 'is-selected' : undefined}
+              disabled={Boolean(connection)}
+              onClick={() => resetForProvider('custom')}
+            >
+              <ProviderMark provider="custom" size="lg" />
+              <span><strong>自定义</strong><small>OpenAI 兼容协议</small></span>
+              {customProvider && <CheckCircle size={18} weight="fill" />}
+            </button>
           </div>
         </fieldset>
+
+        {customProvider && (
+          <Field
+            label="Provider ID"
+            htmlFor="connection-provider-id"
+            error={errors.provider}
+            hint="作为公开模型 ID 前缀，例如 moonshot 或 my-relay。仅支持小写字母、数字、点、下划线和短横线。"
+          >
+            <TextInput
+              id="connection-provider-id"
+              className="mono"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="my-provider"
+              value={customProviderID}
+              disabled={Boolean(connection)}
+              onChange={(event) => setCustomProviderID(event.target.value)}
+            />
+          </Field>
+        )}
 
         <Field label="连接名称" htmlFor="connection-name" error={errors.name}>
           <TextInput
@@ -526,7 +580,7 @@ function ConnectionFormDrawer({
           label="Base URL"
           htmlFor="connection-base-url"
           error={errors.baseUrl}
-          hint="支持官方地址或兼容中转地址。公网部署要求 HTTPS，路径通常以 /v1 结尾。"
+          hint="支持官方地址或兼容中转地址。公网部署要求 HTTPS；开发环境可开启 ALLOW_PRIVATE_PROVIDER_URLS 使用 HTTP 或本地上游。"
         >
           <TextInput
             id="connection-base-url"
@@ -703,7 +757,7 @@ export function ConnectionDetailPage({
         <ArrowLeft size={16} /> 返回自有上游
       </button>
       <PageHeader
-        eyebrow={providerLabels[connection.provider]}
+        eyebrow={providerLabel(connection.provider)}
         title={connection.name}
                 actions={
           <>
@@ -723,7 +777,7 @@ export function ConnectionDetailPage({
             </div>
           </div>
           <dl className="detail-list detail-list--roomy">
-            <div><dt>Provider</dt><dd>{providerLabels[connection.provider]}</dd></div>
+            <div><dt>Provider</dt><dd>{providerLabel(connection.provider)}</dd></div>
             <div><dt>API Key</dt><dd className="mono">{connection.maskedKey}</dd></div>
             <div><dt>Base URL</dt><dd className="mono">{connection.baseUrl}</dd></div>
             <div><dt>凭据状态</dt><dd><span className="inline-check"><ShieldCheck size={15} /> 已加密</span></dd></div>
@@ -757,7 +811,7 @@ export function ConnectionDetailPage({
               {modelList.map((model) => (
                 <tr key={model}>
                   <td data-label="模型"><span className="mono">{model}</span></td>
-                  <td data-label="Provider">{providerLabels[connection.provider]}</td>
+                  <td data-label="Provider">{providerLabel(connection.provider)}</td>
                   <td data-label="协议">Responses</td>
                   <td data-label="状态"><span className={connection.enabled ? 'request-status request-status--success' : 'request-status request-status--warning'}><span />{connection.enabled ? '可用' : '连接已停用'}</span></td>
                 </tr>

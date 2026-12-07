@@ -288,6 +288,7 @@ pre {
 .provider-mark--lg { width: 46px; height: 46px; border-radius: 12px; font-size: 19px; }
 .provider-mark--openai { color: #101828; background: #edf0f3; border-color: #dfe4ea; }
 .provider-mark--deepseek { color: #fff; background: #4d6bfe; border-color: #4d6bfe; }
+.provider-mark--custom { color: var(--primary); background: var(--primary-soft); border-color: var(--primary-border); }
 :root[data-theme="dark"] .provider-mark--openai { color: #f4f7fa; background: #293344; border-color: #344158; }
 
 .button {
@@ -863,7 +864,7 @@ pre {
 .recent-card .data-table th:first-child,
 .recent-card .data-table td:first-child { padding-left: 19px; }
 .model-cell { display: flex; align-items: center; gap: 7px; }
-.model-dot { width: 7px; height: 7px; flex: none; border-radius: 999px; }
+.model-dot { width: 7px; height: 7px; flex: none; border-radius: 999px; background: var(--primary); }
 .model-dot--openai { background: #344054; }
 .model-dot--deepseek { background: #4d6bfe; }
 :root[data-theme="dark"] .model-dot--openai { background: #cbd5e1; }
@@ -873,7 +874,7 @@ pre {
 .request-status--warning { color: var(--warning); }
 .request-status--danger { color: var(--danger); }
 
-.provider-selector { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.provider-selector { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .provider-selector > button { display: flex; align-items: center; gap: 10px; min-height: 68px; padding: 11px; text-align: left; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; cursor: pointer; transition: 140ms ease; }
 .provider-selector > button:hover { background: var(--surface-hover); }
 .provider-selector > button.is-selected { background: var(--primary-soft); border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
@@ -1320,6 +1321,7 @@ pre {
   .modal-footer { padding: 11px 16px; }
   .modal-footer .checkbox-label { flex: 1; }
   .form-grid--two { grid-template-columns: 1fr; }
+  .provider-selector,
   .provider-selector--large { grid-template-columns: 1fr; }
   .detail-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .detail-metric-grid > div:nth-child(2n) { border-right: 0; }

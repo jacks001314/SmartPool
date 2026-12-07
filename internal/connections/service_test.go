@@ -25,3 +25,14 @@ func TestNormalizeModelIDsKeepsUnqualifiedSlashModelIDs(t *testing.T) {
 		t.Fatalf("normalizeModelIDs() = %#v, want %#v", got, want)
 	}
 }
+
+func TestNormalizeModelIDsStripsOpenAIAdapterPrefixForCustomProvider(t *testing.T) {
+	got := normalizeModelIDs("my-relay", []string{
+		"openai/gpt-5.1",
+		"openai/anthropic/claude-sonnet-4",
+	})
+	want := []string{"anthropic/claude-sonnet-4", "gpt-5.1"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("normalizeModelIDs() = %#v, want %#v", got, want)
+	}
+}

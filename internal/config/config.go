@@ -186,9 +186,6 @@ func (c Config) Validate() error {
 			return errors.New("SMTP_USERNAME and SMTP_PASSWORD must be provided together")
 		}
 	}
-	if c.AppEnv == "production" && c.AllowPrivateProviderURLs {
-		return errors.New("ALLOW_PRIVATE_PROVIDER_URLS is forbidden in production")
-	}
 	if c.AppEnv == "production" && (!strings.HasPrefix(c.ConsoleOrigin, "https://") || !strings.HasPrefix(c.GatewayPublicURL, "https://")) {
 		return errors.New("production console and gateway URLs must use HTTPS")
 	}

@@ -459,12 +459,14 @@ func providerBaseRoot(baseURL string) string {
 
 func providerType(provider string) schemas.ModelProvider {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "openai":
-		return schemas.OpenAI
 	case "deepseek":
 		return schemas.DeepSeek
-	default:
+	case "":
 		return ""
+	default:
+		// Every custom provider is accepted through the OpenAI-compatible
+		// adapter. The provider ID remains part of the public model namespace.
+		return schemas.OpenAI
 	}
 }
 

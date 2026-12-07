@@ -71,6 +71,8 @@ services:
         condition: service_healthy
     networks:
       - backend
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18088/readyz"]
       interval: 10s
@@ -101,6 +103,8 @@ services:
         condition: service_healthy
     networks:
       - backend
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18089/readyz"]
       interval: 10s

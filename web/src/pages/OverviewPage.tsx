@@ -24,7 +24,7 @@ import {
   ProviderMark,
   StatusDot,
 } from '../components/ui'
-import { BASE_URL, providerLabels } from '../data'
+import { BASE_URL, providerLabel } from '../data'
 import type { TrendPoint, UsageSummary } from '../api'
 import type { AccessKey, ModelConnection, RequestRecord } from '../types'
 
@@ -226,7 +226,7 @@ export function OverviewPage({
                 <ProviderMark provider={connection.provider} />
                 <span className="connection-summary-copy">
                   <strong>{connection.name}</strong>
-                  <span>{providerLabels[connection.provider]} · {connection.enabledModels.length} 个模型</span>
+                  <span>{providerLabel(connection.provider)} · {connection.enabledModels.length} 个模型</span>
                 </span>
                 <span className="connection-summary-numbers">
                   <strong>{connection.requestCount24h}</strong>

@@ -24,7 +24,7 @@ import {
   StatusDot,
   TextInput,
 } from '../components/ui'
-import { BASE_URL, providerLabels } from '../data'
+import { BASE_URL, providerLabel } from '../data'
 import type { AccessKey, ModelConnection, ModelOption, Provider, ProviderTemplate } from '../types'
 
 const steps = [
@@ -32,6 +32,8 @@ const steps = [
   { number: 2, label: '选择默认模型', icon: Sparkle },
   { number: 3, label: '创建访问密钥', icon: Key },
 ]
+
+const providerIDPattern = /^[a-z][a-z0-9._-]{0,47}$/
 
 export function OnboardingPage({
   connections,
@@ -55,6 +57,8 @@ export function OnboardingPage({
   const providerBaseURLs = Object.fromEntries(providers.map((item) => [item.id, item.base_url])) as Partial<Record<Provider, string>>
   const [step, setStep] = useState(connections.length > 0 ? 2 : 1)
   const [provider, setProvider] = useState<Provider>('openai')
+  const [customProvider, setCustomProvider] = useState(false)
+  const [customProviderID, setCustomProviderID] = useState('')
   const [connectionName, setConnectionName] = useState('我的 OpenAI')
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState(providerBaseURLs.openai ?? 'https://api.openai.com/v1')
@@ -66,13 +70,26 @@ export function OnboardingPage({
   const [secret, setSecret] = useState<string | null>(null)
   const [savedSecret, setSavedSecret] = useState(false)
 
-  const existingConnection = connections.find((item) => item.provider === provider)
+  const activeProvider = customProvider ? customProviderID.trim().toLowerCase() : provider
+  const existingConnection = connections.find((item) => item.provider === activeProvider)
   const providerConnectionCount = (providerID: Provider) => connections.filter((item) => item.provider === providerID).length
-  const providerModels = availableModels.filter((item) => item.provider === provider)
+  const providerModels = availableModels.filter((item) => item.provider === activeProvider)
 
-  function changeProvider(nextProvider: Provider) {
+  function changeProvider(nextProvider: Provider | 'custom') {
+    if (nextProvider === 'custom') {
+      setProvider('openai')
+      setCustomProvider(true)
+      setCustomProviderID('')
+      setConnectionName('我的自定义上游')
+      setBaseUrl('')
+      setModel('')
+      setError('')
+      return
+    }
     setProvider(nextProvider)
-    setConnectionName(`我的 ${providerLabels[nextProvider]}`)
+    setCustomProvider(false)
+    setCustomProviderID('')
+    setConnectionName(`我的 ${providerLabel(nextProvider)}`)
     setBaseUrl(providerBaseURLs[nextProvider] ?? (nextProvider === 'openai' ? 'https://api.openai.com/v1' : 'https://api.deepseek.com/v1'))
     const nextModel = availableModels.find((item) => item.provider === nextProvider)?.id ?? ''
     setModel(nextModel)
@@ -85,7 +102,7 @@ export function OnboardingPage({
       setAvailableModels(result.data)
       setModels(result.data)
       if (!model) {
-        const first = result.data.find((item) => item.provider === provider)
+        const first = result.data.find((item) => item.provider === activeProvider)
         if (first) setModel(first.id)
       }
     } catch (err) {
@@ -105,6 +122,10 @@ export function OnboardingPage({
       setError('请输入有效的 Provider API Key。')
       return
     }
+    if (customProvider && !providerIDPattern.test(activeProvider)) {
+      setError('Provider ID 必须以小写字母开头，仅使用小写字母、数字、点、下划线和短横线。')
+      return
+    }
     const normalizedBaseUrl = baseUrl.trim()
     try {
       const parsed = new URL(normalizedBaseUrl)
@@ -118,7 +139,7 @@ export function OnboardingPage({
     setLoadingConnection(true)
     try {
       const result = await api.createConnection({
-        provider,
+        provider: activeProvider,
         label: connectionName.trim(),
         api_key: apiKey.trim(),
         base_url: normalizedBaseUrl,
@@ -202,24 +223,42 @@ export function OnboardingPage({
               <div className="onboarding-step-head">
                 <span>步骤 1</span>
                 <h2>连接你的模型 Provider</h2>
-                <p>连接 OpenAI 或 DeepSeek 官方 API，也可以填写公开的兼容中转地址。需要同时接入多个模型或多个上游时，可在“设置 → 高级”中继续管理自有上游。</p>
+                <p>连接 OpenAI、DeepSeek 或任意 OpenAI 兼容上游。自定义 Provider 会使用自己的模型命名空间和 Base URL。</p>
               </div>
               <div className="provider-selector provider-selector--large">
                 {(['openai', 'deepseek'] as Provider[]).map((item) => (
-                  <button type="button" key={item} className={provider === item ? 'is-selected' : undefined} onClick={() => changeProvider(item)}>
+                  <button type="button" key={item} className={!customProvider && provider === item ? 'is-selected' : undefined} onClick={() => changeProvider(item)}>
                     <ProviderMark provider={item} size="lg" />
-                    <span><strong>{providerLabels[item]}</strong><small>{providerConnectionCount(item) > 0 ? `已连接 ${providerConnectionCount(item)} 条，可继续` : '官方 / 兼容 API'}</small></span>
-                    {provider === item && <CheckCircle size={19} weight="fill" />}
+                    <span><strong>{providerLabel(item)}</strong><small>{providerConnectionCount(item) > 0 ? `已连接 ${providerConnectionCount(item)} 条，可继续` : '官方 / 兼容 API'}</small></span>
+                    {!customProvider && provider === item && <CheckCircle size={19} weight="fill" />}
                   </button>
                 ))}
+                <button type="button" className={customProvider ? 'is-selected' : undefined} onClick={() => changeProvider('custom')}>
+                  <ProviderMark provider="custom" size="lg" />
+                  <span><strong>自定义</strong><small>OpenAI 兼容 API</small></span>
+                  {customProvider && <CheckCircle size={19} weight="fill" />}
+                </button>
               </div>
               {existingConnection ? (
                 <div className="inline-alert inline-alert--info">
                   <ShieldCheck size={18} weight="duotone" />
-                  <div><strong>{providerLabels[provider]} 已连接</strong><p>{existingConnection.name} 当前状态为 {existingConnection.status}，上游地址为 <span className="mono">{existingConnection.baseUrl}</span>。</p></div>
+                  <div><strong>{providerLabel(activeProvider)} 已连接</strong><p>{existingConnection.name} 当前状态为 {existingConnection.status}，上游地址为 <span className="mono">{existingConnection.baseUrl}</span>。</p></div>
                 </div>
               ) : (
                 <div className="form-grid form-grid--two onboarding-fields">
+                  {customProvider && (
+                    <Field label="Provider ID" htmlFor="onboarding-provider-id" hint="作为公开模型 ID 前缀，例如 moonshot 或 my-relay。">
+                      <TextInput
+                        id="onboarding-provider-id"
+                        className="mono"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="my-provider"
+                        value={customProviderID}
+                        onChange={(event) => setCustomProviderID(event.target.value)}
+                      />
+                    </Field>
+                  )}
                   <Field label="连接名称" htmlFor="onboarding-name">
                     <TextInput id="onboarding-name" value={connectionName} onChange={(event) => setConnectionName(event.target.value)} maxLength={100} />
                   </Field>
@@ -227,7 +266,7 @@ export function OnboardingPage({
                     <TextInput id="onboarding-key" type="password" autoComplete="off" placeholder="sk-..." value={apiKey} onChange={(event) => setApiKey(event.target.value)} />
                   </Field>
                   <div className="onboarding-base-field">
-                    <Field label="Base URL" htmlFor="onboarding-base-url" hint="支持官方地址或兼容中转地址。公网部署要求 HTTPS，路径通常以 /v1 结尾。">
+                    <Field label="Base URL" htmlFor="onboarding-base-url" hint="支持官方地址或兼容中转地址。开发环境可开启 ALLOW_PRIVATE_PROVIDER_URLS 使用 HTTP 或本地上游。">
                       <TextInput
                         id="onboarding-base-url"
                         className="mono"

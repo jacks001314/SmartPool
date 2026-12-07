@@ -38,7 +38,7 @@ flowchart LR
 1. 公网入口必须在 HTTPS 反向代理、负载均衡或 WAF 之后。
 2. `APP_ENV=production` 时，控制台与网关 URL 必须使用 HTTPS。
 3. `COOKIE_SECURE=true`，`EXPOSE_DEV_EMAIL_TOKENS=false`。OAuth 登录不要求 SMTP；启用邮件注册时才要求 `EMAIL_MODE=smtp`。
-4. Provider Base URL 允许公开 HTTPS 中转地址。生产环境拒绝 loopback、RFC1918、link-local、`.local`、`.internal`、云元数据地址和非 443 端口。`ALLOW_PRIVATE_PROVIDER_URLS=false` 仅允许 staging 使用私网上游。
+4. Provider Base URL 允许公开 HTTPS 中转地址。显式设置 `ALLOW_PRIVATE_PROVIDER_URLS=true` 后允许 loopback、RFC1918 和 `.internal` 上游。云元数据地址始终拦截。
 5. PostgreSQL、Redis、OAuth Client Secret 和可选 SMTP 凭据从受控环境或 secret manager 注入，不进入镜像或 Git。
 6. `/v1/` 反向代理必须关闭响应缓冲，并为 SSE 设置足够长的读取超时。
 

@@ -21,7 +21,7 @@ import {
   Select,
   StatusDot,
 } from '../components/ui'
-import { providerLabels } from '../data'
+import { providerLabel } from '../data'
 import type { ModelOption, Provider, RequestRecord, RequestStatus as RequestStatusType } from '../types'
 import { RequestStatus } from './OverviewPage'
 
@@ -65,6 +65,9 @@ export function UsagePage({
     : requests.filter((request) => request.status === status)
 
   const providerModels = models.filter((item) => provider === 'all' || item.provider === provider)
+  const providerOptions = Array.from(
+    new Set([...models.map((item) => item.provider), ...requests.map((request) => request.provider)]),
+  ).sort((left, right) => providerLabel(left).localeCompare(providerLabel(right), 'zh-CN'))
 
   const loadUsage = useCallback(async () => {
     setLoading(true)
@@ -156,8 +159,7 @@ export function UsagePage({
           <div className="filter-selects">
             <Select aria-label="Provider" value={provider} onChange={(event) => changeProvider(event.target.value as typeof provider)}>
               <option value="all">全部 Provider</option>
-              <option value="openai">OpenAI</option>
-              <option value="deepseek">DeepSeek</option>
+              {providerOptions.map((item) => <option key={item} value={item}>{providerLabel(item)}</option>)}
             </Select>
             <Select aria-label="模型" value={model} onChange={(event) => setModel(event.target.value)}>
               <option value="all">全部模型</option>
@@ -250,7 +252,7 @@ export function UsagePage({
                         {request.shortId}
                       </button>
                     </td>
-                    <td data-label="模型"><div className="stacked-cell"><span className="mono">{request.model}</span><span>{providerLabels[request.provider]}</span></div></td>
+                    <td data-label="模型"><div className="stacked-cell"><span className="mono">{request.model}</span><span>{providerLabel(request.provider)}</span></div></td>
                     <td data-label="访问密钥">{request.accessKey}</td>
                     <td data-label="状态"><RequestStatus request={request} /></td>
                     <td data-label="Token"><div className="stacked-cell"><span className="mono">{(request.inputTokens + request.outputTokens).toLocaleString('zh-CN')}</span><span>{request.inputTokens.toLocaleString('zh-CN')} / {request.outputTokens.toLocaleString('zh-CN')}</span></div></td>
@@ -320,7 +322,7 @@ function RequestDetailDrawer({
             <dl className="detail-list">
               <div><dt>请求 ID</dt><dd className="mono">{request.id}</dd></div>
               <div><dt>时间</dt><dd>{request.createdAt}</dd></div>
-              <div><dt>模型</dt><dd><span className="mono">{request.model}</span> · {providerLabels[request.provider]}</dd></div>
+              <div><dt>模型</dt><dd><span className="mono">{request.model}</span> · {providerLabel(request.provider)}</dd></div>
               <div><dt>访问密钥</dt><dd><Key size={15} /> {request.accessKey}</dd></div>
             </dl>
           </section>

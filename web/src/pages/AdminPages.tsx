@@ -38,7 +38,7 @@ import {
   Switch,
   TextInput,
 } from '../components/ui'
-import { providerLabels } from '../data'
+import { providerLabel } from '../data'
 import type { ModelConnection, ModelOption, Provider } from '../types'
 
 type Notify = (title: string, description?: string, tone?: 'success' | 'danger' | 'info') => void
@@ -409,6 +409,12 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
       })
   }, [modelSearch, models, providerFilter, visibilityFilter])
 
+  const providerOptions = useMemo(
+    () => Array.from(new Set(models.map((model) => model.provider)))
+      .sort((left, right) => providerLabel(left).localeCompare(providerLabel(right), 'zh-CN')),
+    [models],
+  )
+
   const pageCount = Math.max(1, Math.ceil(filteredModels.length / pageSize))
   const currentPage = Math.min(page, pageCount)
   const pageModels = filteredModels.slice((currentPage - 1) * pageSize, currentPage * pageSize)
@@ -650,8 +656,9 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
               onChange={(event) => setProviderFilter(event.target.value as typeof providerFilter)}
             >
               <option value="all">全部 Provider</option>
-              <option value="openai">OpenAI</option>
-              <option value="deepseek">DeepSeek</option>
+              {providerOptions.map((provider) => (
+                <option value={provider} key={provider}>{providerLabel(provider)}</option>
+              ))}
             </Select>
             <Select
               aria-label="按公开状态筛选"
@@ -709,7 +716,7 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
                         <td data-label="Provider">
                           <span className="provider-name-cell">
                             <ProviderMark provider={model.provider} size="sm" />
-                            {providerLabels[model.provider]}
+                            {providerLabel(model.provider)}
                           </span>
                         </td>
                         <td data-label="价格 / 1M">

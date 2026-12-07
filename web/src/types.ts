@@ -1,4 +1,4 @@
-export type Provider = 'openai' | 'deepseek'
+export type Provider = string
 export type ConnectionStatus = 'healthy' | 'validating' | 'action-needed' | 'disabled'
 export type AccessKeyStatus = 'active' | 'expiring' | 'expired' | 'revoked'
 export type RequestStatus = 'success' | 'rate-limited' | 'server-error' | 'unauthorized'

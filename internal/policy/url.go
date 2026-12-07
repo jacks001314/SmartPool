@@ -21,12 +21,12 @@ var canonicalProviderURLs = map[string]string{
 
 func (p URLPolicy) Normalize(provider, raw string) (string, error) {
 	provider = strings.ToLower(strings.TrimSpace(provider))
-	canonical, known := canonicalProviderURLs[provider]
-	if !known {
-		return "", fmt.Errorf("%w: unsupported provider", ErrUnsafeURL)
-	}
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
+		canonical, known := canonicalProviderURLs[provider]
+		if !known {
+			return "", fmt.Errorf("%w: custom providers require an explicit Base URL", ErrUnsafeURL)
+		}
 		raw = canonical
 	}
 	parsed, err := url.Parse(raw)

@@ -240,10 +240,9 @@ GOOGLE_OAUTH_JWKS_CONNECT_ADDR=172.17.0.1:18091
 - `EXPOSE_DEV_EMAIL_TOKENS=true`。
 - `EMAIL_MODE` 不是 `log` 或 `smtp`。
 - `SMTP_TLS_MODE=none`。
-- `ALLOW_PRIVATE_PROVIDER_URLS=true`。
 - OAuth 中继地址不是 loopback 或 RFC1918 私网地址。
 
-Provider 连接支持官方地址和公开 HTTPS 兼容中转地址，路径需以 `/v1` 结尾。生产环境拦截私网、localhost、链路本地和云元数据主机。
+Provider 连接支持官方地址、公开 HTTPS 兼容中转地址和显式启用的私网地址。私网模式需要在生产环境显式设置 `ALLOW_PRIVATE_PROVIDER_URLS=true`，云元数据主机仍会被拦截。
 
 `EMAIL_MODE=log` 表示不发送邮件，OAuth 登录和自动注册不受影响。只有启用邮件自助注册时才要求 `EMAIL_MODE=smtp`；密码恢复也只在该模式下展示。公开注册默认关闭，生产环境依靠 GitHub / Google OAuth 自动建号。
 
@@ -584,5 +583,5 @@ No vulnerabilities found.
 
 当前 staging 使用 mock Provider、开发模式邮件和 loopback 入口，只能用于验收。正式公网部署还需域名、
 TLS 终止或负载均衡、生产 SMTP、`COOKIE_SECURE=true`、`APP_ENV=production`、
-`EXPOSE_DEV_EMAIL_TOKENS=false` 与 `ALLOW_PRIVATE_PROVIDER_URLS=false`。真实 Provider Key 应
+`EXPOSE_DEV_EMAIL_TOKENS=false` `ALLOW_PRIVATE_PROVIDER_URLS=false`。真实 Provider Key 应
 由用户在生产控制台自行绑定。

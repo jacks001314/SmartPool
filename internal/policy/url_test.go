@@ -58,8 +58,27 @@ func TestNormalizeRejectsMetadata(t *testing.T) {
 
 func TestNormalizePrivateMock(t *testing.T) {
 	p := URLPolicy{AllowPrivate: true}
-	got, err := p.Normalize("deepseek", "http://mock-provider:8080/v1")
+	got, err := p.Normalize("custom-relay", "http://mock-provider:8080/v1")
 	if err != nil || !strings.HasSuffix(got, "/v1") {
+		t.Fatalf("got %q err %v", got, err)
+	}
+}
+
+func TestNormalizeCustomProviderRequiresBaseURL(t *testing.T) {
+	p := URLPolicy{AllowPrivate: true}
+	if _, err := p.Normalize("custom", ""); err == nil {
+		t.Fatal("custom provider without a Base URL must fail")
+	}
+	got, err := p.Normalize("custom", "https://relay.example.com/v1")
+	if err != nil || got != "https://relay.example.com/v1" {
+		t.Fatalf("got %q err %v", got, err)
+	}
+}
+
+func TestNormalizeAllowsDockerHostGateway(t *testing.T) {
+	p := URLPolicy{AllowPrivate: true}
+	got, err := p.Normalize("qax", "http://host.docker.internal:40001/v1")
+	if err != nil || got != "http://host.docker.internal:40001/v1" {
 		t.Fatalf("got %q err %v", got, err)
 	}
 }
