@@ -315,6 +315,8 @@ export function SearchInput({
       </label>
       <input
         id={id}
+        type="search"
+        autoComplete="off"
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
