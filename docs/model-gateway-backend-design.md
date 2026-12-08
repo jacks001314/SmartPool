@@ -668,7 +668,10 @@ OAuth 回调使用浏览器绑定 state Cookie。邮件注册接口默认关闭�
       "id": "openai/gpt-5.6",
       "object": "model",
       "created": 1790000000,
-      "owned_by": "openai"
+      "owned_by": "openai",
+      "display_name": "GPT-5.6",
+      "context_window": 400000,
+      "capabilities": ["stream", "tools"]
     }
   ]
 }

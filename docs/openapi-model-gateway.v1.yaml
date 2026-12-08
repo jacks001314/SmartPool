@@ -1398,7 +1398,16 @@ components:
           format: int64
         owned_by:
           type: string
-          enum: [openai, deepseek]
+        display_name:
+          type: string
+        context_window:
+          type: integer
+          minimum: 0
+          description: Maximum context size in tokens. Zero means the gateway has no curated value.
+        capabilities:
+          type: array
+          items:
+            type: string
 
     ResponsesRequest:
       type: object

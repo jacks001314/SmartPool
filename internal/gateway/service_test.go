@@ -3,6 +3,7 @@ package gateway
 import (
 	"testing"
 
+	"github.com/syntropy/model-gateway/internal/providerengine"
 	"github.com/syntropy/model-gateway/internal/store"
 )
 
@@ -36,5 +37,14 @@ func TestSelectPooledConnectionHandlesEmptyPoolAndMissingWeights(t *testing.T) {
 	selected := selectPooledConnection(connections)
 	if selected == nil || selected.ID != "con_zero_weight" {
 		t.Fatalf("expected zero-weight connection to receive minimum weight, got %+v", selected)
+	}
+}
+
+func TestMapEngineErrorPreservesProviderParam(t *testing.T) {
+	mapped := mapEngineError(&providerengine.Error{
+		Status: 400, Code: "context_length_exceeded", Message: "The context is too long.", Param: "input",
+	})
+	if mapped.Status != 400 || mapped.Code != "context_length_exceeded" || mapped.Param != "input" {
+		t.Fatalf("unexpected gateway error: %#v", mapped)
 	}
 }

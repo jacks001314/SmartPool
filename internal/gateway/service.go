@@ -519,7 +519,7 @@ func mapEngineError(err error) *apperr.Error {
 		if mapped.Status == 499 {
 			return apperr.New(499, "client_canceled", "The request was canceled.")
 		}
-		return apperr.New(mapped.Status, mapped.Code, mapped.Message)
+		return apperr.WithParam(mapped.Status, mapped.Code, mapped.Message, mapped.Param)
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return apperr.New(504, "gateway_timeout", "The provider request timed out.")

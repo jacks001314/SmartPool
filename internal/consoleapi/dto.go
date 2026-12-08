@@ -76,6 +76,7 @@ type modelDTO struct {
 	Label                  string   `json:"label"`
 	Provider               string   `json:"provider"`
 	Context                string   `json:"context"`
+	ContextWindow          int      `json:"contextWindow"`
 	Abilities              []string `json:"abilities"`
 	Enabled                bool     `json:"enabled"`
 	UpstreamID             string   `json:"upstreamId"`
@@ -291,7 +292,8 @@ func modelView(route store.ModelRoute) modelDTO {
 	}
 	return modelDTO{
 		ID: route.PublicModelID, Label: route.DisplayName, Provider: route.Provider,
-		Context: contextLabel(route.ContextWindow), Abilities: abilities, Enabled: route.Enabled,
+		Context: contextLabel(route.ContextWindow), ContextWindow: route.ContextWindow,
+		Abilities: abilities, Enabled: route.Enabled,
 		UpstreamID: route.UpstreamModelID, InputPriceMicros: route.InputPerMillionMicros,
 		OutputPriceMicros: route.OutputPerMillionMicros, CachedInputPriceMicros: route.CachedInputMicros,
 		PricingConfigured: route.PricingVersion > 0,

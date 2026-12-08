@@ -471,6 +471,9 @@ func TestCustomProviderConnectionAndModelRoute(t *testing.T) {
 		model, _ := item.(map[string]any)
 		if model["id"] == "my-relay/gpt-5-codex" {
 			found = true
+			if _, exists := model["contextWindow"]; !exists {
+				t.Fatalf("numeric context window missing from model catalog: %v", model)
+			}
 		}
 	}
 	if !found {

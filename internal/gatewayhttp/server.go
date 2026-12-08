@@ -13,6 +13,7 @@ import (
 
 	"github.com/syntropy/model-gateway/internal/apperr"
 	"github.com/syntropy/model-gateway/internal/gateway"
+	"github.com/syntropy/model-gateway/internal/store"
 )
 
 type Server struct {
@@ -75,12 +76,18 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	}
 	data := make([]map[string]any, 0, len(routes))
 	for _, route := range routes {
-		data = append(data, map[string]any{
-			"id": route.PublicModelID, "object": "model", "created": route.CreatedAt.Unix(),
-			"owned_by": route.Provider,
-		})
+		data = append(data, gatewayModelResponse(route))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
+}
+
+func gatewayModelResponse(route store.ModelRoute) map[string]any {
+	capabilities := append([]string{}, route.Capabilities...)
+	return map[string]any{
+		"id": route.PublicModelID, "object": "model", "created": route.CreatedAt.Unix(),
+		"owned_by": route.Provider, "display_name": route.DisplayName,
+		"context_window": route.ContextWindow, "capabilities": capabilities,
+	}
 }
 
 type streamRequest struct {

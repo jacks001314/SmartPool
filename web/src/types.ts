@@ -17,6 +17,7 @@ export interface ModelOption {
   label: string
   provider: Provider
   context: string
+  contextWindow?: number
   abilities: string[]
   inputPriceMicros?: number
   outputPriceMicros?: number

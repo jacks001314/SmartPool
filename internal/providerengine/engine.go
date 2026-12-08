@@ -60,6 +60,7 @@ type Error struct {
 	Status    int
 	Code      string
 	Message   string
+	Param     string
 	Retryable bool
 }
 

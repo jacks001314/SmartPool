@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	bifrost "github.com/maximhq/bifrost/core"
 	"github.com/maximhq/bifrost/core/providers/openai"
@@ -490,7 +492,15 @@ func mapBifrostError(err *schemas.BifrostError) error {
 	}
 	switch status {
 	case 400, 422:
-		return &providerengine.Error{Status: 400, Code: "invalid_request", Message: "The provider rejected the request."}
+		upstreamCode := providerErrorCode(err)
+		upstreamMessage := providerErrorMessage(err)
+		code := normalizeProviderInvalidRequestCode(upstreamCode, upstreamMessage)
+		if upstreamMessage == "" {
+			upstreamMessage = "The provider rejected the request."
+		}
+		return &providerengine.Error{
+			Status: 400, Code: code, Message: upstreamMessage, Param: providerErrorParam(err),
+		}
 	case 401, 403:
 		return &providerengine.Error{Status: 424, Code: "provider_auth_failed", Message: "The provider rejected this API key."}
 	case 404:
@@ -503,6 +513,79 @@ func mapBifrostError(err *schemas.BifrostError) error {
 		}
 	}
 	return &providerengine.Error{Status: 502, Code: "provider_unavailable", Message: "The provider request failed."}
+}
+
+var providerCredentialPattern = regexp.MustCompile(`(?i)(bearer\s+[a-z0-9._~+/=-]+|sk[-_][a-z0-9_-]{8,})`)
+
+func providerErrorCode(err *schemas.BifrostError) string {
+	if err == nil {
+		return ""
+	}
+	if err.Error != nil {
+		if err.Error.Code != nil {
+			if code := safeProviderText(*err.Error.Code, 128); code != "" {
+				return code
+			}
+		}
+		if err.Error.Type != nil {
+			if code := safeProviderText(*err.Error.Type, 128); code != "" {
+				return code
+			}
+		}
+	}
+	if err.Type != nil {
+		return safeProviderText(*err.Type, 128)
+	}
+	return ""
+}
+
+func providerErrorMessage(err *schemas.BifrostError) string {
+	if err == nil || err.Error == nil {
+		return ""
+	}
+	return safeProviderText(err.Error.Message, 2000)
+}
+
+func providerErrorParam(err *schemas.BifrostError) string {
+	if err == nil || err.Error == nil || err.Error.Param == nil {
+		return ""
+	}
+	switch value := err.Error.Param.(type) {
+	case string:
+		return safeProviderText(value, 256)
+	case json.Number:
+		return value.String()
+	default:
+		return ""
+	}
+}
+
+func normalizeProviderInvalidRequestCode(code, message string) string {
+	lowerMessage := strings.ToLower(message)
+	for _, marker := range []string{
+		"context length", "context window", "too many tokens", "prompt is too long",
+		"input is too long", "maximum context", "max context", "token limit",
+	} {
+		if strings.Contains(lowerMessage, marker) {
+			return "context_length_exceeded"
+		}
+	}
+	if code != "" && !strings.EqualFold(code, "invalid_request_error") {
+		return code
+	}
+	return "invalid_request"
+}
+
+func safeProviderText(value string, limit int) string {
+	value = strings.TrimSpace(providerCredentialPattern.ReplaceAllString(value, "[redacted credential]"))
+	if value == "" || limit <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(value) <= limit {
+		return value
+	}
+	runes := []rune(value)
+	return string(runes[:limit]) + "..."
 }
 
 type directAccount struct {

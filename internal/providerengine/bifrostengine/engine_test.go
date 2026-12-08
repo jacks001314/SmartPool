@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/syntropy/model-gateway/internal/providerengine"
 )
 
@@ -241,6 +242,33 @@ func TestBifrostForwardsResponsesTools(t *testing.T) {
 	}
 	if !strings.Contains(string(result.Body), `"type":"function_call"`) || !strings.Contains(string(result.Body), `"name":"shell"`) {
 		t.Fatalf("tool call was not returned: %s", result.Body)
+	}
+}
+
+func TestBifrostInvalidRequestErrorPreservesSafeProviderDetails(t *testing.T) {
+	t.Parallel()
+	status := 400
+	errorType := "invalid_request_error"
+	errorCode := "invalid_request_error"
+	message := "The prompt is too long. Bearer sk-test-secret-token must never be exposed."
+	param := "input"
+	mapped := providerengine.As(mapBifrostError(&schemas.BifrostError{
+		StatusCode: &status,
+		Error: &schemas.ErrorField{
+			Type: &errorType, Code: &errorCode, Message: message, Param: param,
+		},
+	}))
+	if mapped == nil {
+		t.Fatal("expected a provider engine error")
+	}
+	if mapped.Status != 400 || mapped.Code != "context_length_exceeded" || mapped.Param != "input" {
+		t.Fatalf("unexpected mapped error: %#v", mapped)
+	}
+	if !strings.Contains(mapped.Message, "prompt is too long") {
+		t.Fatalf("provider message was lost: %q", mapped.Message)
+	}
+	if strings.Contains(mapped.Message, "sk-test-secret-token") {
+		t.Fatalf("provider credential was exposed: %q", mapped.Message)
 	}
 }
 
