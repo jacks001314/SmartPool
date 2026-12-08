@@ -8,6 +8,7 @@ import {
   GithubLogo,
   GoogleLogo,
   LockKey,
+  QrCode,
   ShieldCheck,
   User,
 } from '@phosphor-icons/react'
@@ -32,7 +33,7 @@ const authCopy: Record<AuthMode, { eyebrow: string; title: string; description: 
   login: {
     eyebrow: '欢迎回来',
     title: '登录你的控制台',
-    description: '使用你的 GitHub 或 Google 账号继续。',
+    description: '使用蓝信、GitHub 或 Google 账号继续。',
   },
   register: {
     eyebrow: '创建账号',
@@ -64,6 +65,8 @@ export function AuthPage({
   githubOAuthSignupEnabled,
   googleOAuthEnabled,
   googleOAuthSignupEnabled,
+  lanxinOAuthEnabled,
+  lanxinOAuthSignupEnabled,
   emailDeliveryEnabled,
 }: {
   mode: AuthMode
@@ -73,9 +76,12 @@ export function AuthPage({
   githubOAuthSignupEnabled: boolean
   googleOAuthEnabled: boolean
   googleOAuthSignupEnabled: boolean
+  lanxinOAuthEnabled: boolean
+  lanxinOAuthSignupEnabled: boolean
   emailDeliveryEnabled: boolean
 }) {
   const oauthProviders = [
+    lanxinOAuthEnabled ? '蓝信' : '',
     githubOAuthEnabled ? 'GitHub' : '',
     googleOAuthEnabled ? 'Google' : '',
   ].filter(Boolean)
@@ -149,6 +155,8 @@ export function AuthPage({
               githubOAuthSignupEnabled={githubOAuthSignupEnabled}
               googleOAuthEnabled={googleOAuthEnabled}
               googleOAuthSignupEnabled={googleOAuthSignupEnabled}
+              lanxinOAuthEnabled={lanxinOAuthEnabled}
+              lanxinOAuthSignupEnabled={lanxinOAuthSignupEnabled}
               emailDeliveryEnabled={emailDeliveryEnabled}
             />
           )}
@@ -177,6 +185,8 @@ function LoginForm({
   githubOAuthSignupEnabled,
   googleOAuthEnabled,
   googleOAuthSignupEnabled,
+  lanxinOAuthEnabled,
+  lanxinOAuthSignupEnabled,
   emailDeliveryEnabled,
 }: {
   navigate: (path: string) => void
@@ -185,10 +195,14 @@ function LoginForm({
   githubOAuthSignupEnabled: boolean
   googleOAuthEnabled: boolean
   googleOAuthSignupEnabled: boolean
+  lanxinOAuthEnabled: boolean
+  lanxinOAuthSignupEnabled: boolean
   emailDeliveryEnabled: boolean
 }) {
-  const oauthEnabled = githubOAuthEnabled || googleOAuthEnabled
-  const oauthSignupEnabled = (githubOAuthEnabled && githubOAuthSignupEnabled) || (googleOAuthEnabled && googleOAuthSignupEnabled)
+  const oauthEnabled = githubOAuthEnabled || googleOAuthEnabled || lanxinOAuthEnabled
+  const oauthSignupEnabled = (githubOAuthEnabled && githubOAuthSignupEnabled) ||
+    (googleOAuthEnabled && googleOAuthSignupEnabled) ||
+    (lanxinOAuthEnabled && lanxinOAuthSignupEnabled)
   const [showPasswordLogin, setShowPasswordLogin] = useState(() => !oauthEnabled)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -225,6 +239,13 @@ function LoginForm({
       {oauthEnabled && (
         <>
           <div className="oauth-login-grid">
+            {lanxinOAuthEnabled && (
+              <a className="oauth-login-button" href="/api/v1/auth/lanxin/start">
+                <QrCode size={20} weight="bold" aria-hidden="true" />
+                <span>{lanxinOAuthSignupEnabled ? '蓝信扫码登录或注册' : '蓝信扫码登录'}</span>
+                <ArrowRight size={16} weight="bold" aria-hidden="true" />
+              </a>
+            )}
             {githubOAuthEnabled && (
               <a className="oauth-login-button" href="/api/v1/auth/github/start">
                 <GithubLogo size={20} weight="fill" aria-hidden="true" />
@@ -316,7 +337,7 @@ function LoginForm({
 function oauthErrorMessage() {
   const code = new URLSearchParams(window.location.search).get('oauth_error')
   if (!code) return ''
-  const provider = code.startsWith('google_') ? 'Google' : 'GitHub'
+  const provider = code.startsWith('google_') ? 'Google' : code.startsWith('lanxin_') ? '蓝信' : 'GitHub'
   if (code.endsWith('_signup_disabled')) {
     return `该 ${provider} 账号尚未关联控制台用户。请联系管理员。`
   }

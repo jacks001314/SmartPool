@@ -37,6 +37,14 @@ func (s *Server) handleGoogleOAuthCallback(w http.ResponseWriter, r *http.Reques
 	s.handleOAuthCallback(w, r, oauthFlow{provider: oauth.ProviderGoogle, implementation: s.googleOAuth, allowSignup: s.cfg.GoogleOAuthAllowSignup})
 }
 
+func (s *Server) handleLanxinOAuthStart(w http.ResponseWriter, r *http.Request) {
+	s.handleOAuthStart(w, r, oauthFlow{provider: oauth.ProviderLanxin, implementation: s.lanxinOAuth, allowSignup: s.cfg.LanxinOAuthAllowSignup})
+}
+
+func (s *Server) handleLanxinOAuthCallback(w http.ResponseWriter, r *http.Request) {
+	s.handleOAuthCallback(w, r, oauthFlow{provider: oauth.ProviderLanxin, implementation: s.lanxinOAuth, allowSignup: s.cfg.LanxinOAuthAllowSignup})
+}
+
 func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request, flow oauthFlow) {
 	if flow.implementation == nil {
 		s.redirectOAuthError(w, r, flow.provider+"_not_configured")
@@ -163,7 +171,7 @@ func providerOAuthErrorCode(provider string, err error) string {
 		switch providerErr.Code {
 		case oauth.ErrorEmailUnverified, oauth.ErrorGoogleEmailUnverified:
 			return provider + "_email_unverified"
-		case oauth.ErrorProfileInvalid, oauth.ErrorGoogleProfileInvalid:
+		case oauth.ErrorProfileInvalid, oauth.ErrorGoogleProfileInvalid, oauth.ErrorLanxinProfileInvalid:
 			return provider + "_profile_invalid"
 		default:
 			return provider + "_oauth_failed"

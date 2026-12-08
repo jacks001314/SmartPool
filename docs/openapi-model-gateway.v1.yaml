@@ -136,6 +136,10 @@ paths:
                     type: boolean
                   google_oauth_signup_enabled:
                     type: boolean
+                  lanxin_oauth_enabled:
+                    type: boolean
+                  lanxin_oauth_signup_enabled:
+                    type: boolean
                   email_delivery_enabled:
                     type: boolean
                   environment:

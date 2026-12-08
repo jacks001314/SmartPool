@@ -169,9 +169,9 @@ ssh -N -L 18088:127.0.0.1:18088 -p 2222 jacks@example-host
 发生在 Nginx 之前。需要即时上线时应使用境外或香港入口，或者完成备案后再将 A/AAAA 记录
 指向内地服务器。
 
-## GitHub / Google OAuth 登录
+## GitHub / Google / 蓝信 OAuth 登录
 
-控制台以 GitHub 和 Google 为主登录方式。两个 Provider 都只接受已验证邮箱，首次登录默认创建个人用户和个人空间，不再发送验证邮件。公开邮箱注册保持关闭，管理员密码入口只用于应急登录。
+控制台以蓝信、GitHub 和 Google 为主登录方式。GitHub 与 Google 只接受已验证邮箱。蓝信使用组织开放的站点扫码 OAuth，以 `staffId` 作为稳定身份，邮箱缺失时使用由 `staffId` 派生的内部占位地址。三个 Provider 首次登录默认创建个人用户和个人空间，不再发送验证邮件。公开邮箱注册保持关闭，管理员密码入口只用于应急登录。
 
 ### GitHub OAuth
 
@@ -199,6 +199,24 @@ GOOGLE_OAUTH_CLIENT_ID=REPLACE_WITH_GOOGLE_CLIENT_ID
 GOOGLE_OAUTH_CLIENT_SECRET=REPLACE_WITH_GOOGLE_CLIENT_SECRET
 GOOGLE_OAUTH_ALLOW_SIGNUP=true
 ```
+
+### 蓝信扫码登录
+
+1. 在蓝信开发者中心创建自建应用，获取 App ID、App Secret、开放平台网关地址和授权页地址。
+2. 在应用的“可信域名”中添加 `https://console.gbw3bao.com/api/v1/auth/lanxin/callback`。若部署在其他域名，请按实际控制台地址替换。
+3. 在服务器 `.env` 配置应用凭证。授权页和网关地址随蓝信部署实例变化，必须从应用详情页填写完整地址；四项配置齐全后登录入口才会显示。
+
+```dotenv
+LANXIN_OAUTH_APP_ID=REPLACE_WITH_LANXIN_APP_ID
+LANXIN_OAUTH_APP_SECRET=REPLACE_WITH_LANXIN_APP_SECRET
+LANXIN_OAUTH_ALLOW_SIGNUP=true
+LANXIN_OAUTH_AUTHORIZE_URL=REPLACE_WITH_LANXIN_AUTHORIZATION_PAGE_URL/oauth2/authorize
+LANXIN_OAUTH_API_BASE_URL=REPLACE_WITH_LANXIN_OPEN_API_GATEWAY_URL/open/apigw
+```
+
+控制台跳转到蓝信授权页 `/oauth2/authorize`，用户用蓝信客户端扫码并确认。蓝信回传一次性 `code` 和 `state`，服务端校验 state Cookie 后调用 `/v1/usertoken/create` 换取人员 Token，再读取 `/v1/users/fetch` 的 `staffId`、姓名、登录名和邮箱。应用 Token 在进程内缓存，并在到期前五分钟刷新。
+
+生产环境要求授权页和网关地址都是 HTTPS。`LANXIN_OAUTH_ALLOW_SIGNUP=false` 时，只有已关联的蓝信身份或已存在邮箱的账号可以登录。
 
 ### 中国大陆网络下的 OAuth 出口
 
@@ -241,6 +259,7 @@ GOOGLE_OAUTH_JWKS_CONNECT_ADDR=172.17.0.1:18091
 - `EMAIL_MODE` 不是 `log` 或 `smtp`。
 - `SMTP_TLS_MODE=none`。
 - OAuth 中继地址不是 loopback 或 RFC1918 私网地址。
+- 启用蓝信登录但授权页或开放平台网关不是 HTTPS。
 
 Provider 连接支持官方地址、公开 HTTPS 兼容中转地址和显式启用的私网地址。私网模式需要在生产环境显式设置 `ALLOW_PRIVATE_PROVIDER_URLS=true`，云元数据主机仍会被拦截。
 

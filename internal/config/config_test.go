@@ -122,3 +122,34 @@ func TestSyntropyIssueConfiguration(t *testing.T) {
 		t.Fatal("Syntropy issue reporting should be enabled with a token")
 	}
 }
+
+func TestLanxinOAuthConfiguration(t *testing.T) {
+	cfg := validTestConfig()
+	cfg.LanxinOAuthAuthorizeURL = "https://passport.example.com/oauth2/authorize"
+	cfg.LanxinOAuthAPIBaseURL = "https://apigw.example.com/open/apigw"
+	if cfg.LanxinOAuthEnabled() {
+		t.Fatal("Lanxin OAuth should be disabled without app credentials")
+	}
+	cfg.LanxinOAuthAppID = "org-app"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected incomplete Lanxin OAuth configuration to fail")
+	}
+	cfg.LanxinOAuthAppSecret = "app-secret"
+	cfg.LanxinOAuthAuthorizeURL = "https://passport.example.com/oauth2/authorize"
+	cfg.LanxinOAuthAPIBaseURL = "https://apigw.example.com/open/apigw"
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.LanxinOAuthEnabled() {
+		t.Fatal("Lanxin OAuth should be enabled with complete credentials")
+	}
+	if got := cfg.LanxinOAuthCallbackURL(); got != "https://console.example.com/api/v1/auth/lanxin/callback" {
+		t.Fatalf("unexpected callback URL %q", got)
+	}
+	cfg.AppEnv = "production"
+	cfg.CookieSecure = true
+	cfg.LanxinOAuthAPIBaseURL = "http://apigw.example.com/open/apigw"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("production Lanxin OAuth must require HTTPS")
+	}
+}

@@ -41,6 +41,11 @@ type Config struct {
 	GoogleOAuthTokenConnect  string
 	GoogleOAuthJWKSConnect   string
 	GoogleOAuthAllowSignup   bool
+	LanxinOAuthAppID         string
+	LanxinOAuthAppSecret     string
+	LanxinOAuthAuthorizeURL  string
+	LanxinOAuthAPIBaseURL    string
+	LanxinOAuthAllowSignup   bool
 	MigrateOnStart           bool
 	SessionTTL               time.Duration
 	DesktopAuthTTL           time.Duration
@@ -110,6 +115,11 @@ func Load() (Config, error) {
 		GoogleOAuthTokenConnect:  strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_TOKEN_CONNECT_ADDR")),
 		GoogleOAuthJWKSConnect:   strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_JWKS_CONNECT_ADDR")),
 		GoogleOAuthAllowSignup:   envBool("GOOGLE_OAUTH_ALLOW_SIGNUP", true),
+		LanxinOAuthAppID:         strings.TrimSpace(os.Getenv("LANXIN_OAUTH_APP_ID")),
+		LanxinOAuthAppSecret:     strings.TrimSpace(os.Getenv("LANXIN_OAUTH_APP_SECRET")),
+		LanxinOAuthAllowSignup:   envBool("LANXIN_OAUTH_ALLOW_SIGNUP", true),
+		LanxinOAuthAuthorizeURL:  strings.TrimSpace(os.Getenv("LANXIN_OAUTH_AUTHORIZE_URL")),
+		LanxinOAuthAPIBaseURL:    strings.TrimSpace(os.Getenv("LANXIN_OAUTH_API_BASE_URL")),
 		MigrateOnStart:           envBool("MIGRATE_ON_START", true),
 		TrustProxyHeaders:        envBool("TRUST_PROXY_HEADERS", false),
 	}
@@ -236,6 +246,36 @@ func (c Config) Validate() error {
 	if c.GoogleOAuthJWKSConnect != "" && !validConnectAddress(c.GoogleOAuthJWKSConnect) {
 		return errors.New("GOOGLE_OAUTH_JWKS_CONNECT_ADDR must be a loopback or private IP host:port")
 	}
+	if (c.LanxinOAuthAppID == "") != (c.LanxinOAuthAppSecret == "") {
+		return errors.New("LANXIN_OAUTH_APP_ID and LANXIN_OAUTH_APP_SECRET must be provided together")
+	}
+	if len(c.LanxinOAuthAppID) > 200 || len(c.LanxinOAuthAppSecret) > 500 {
+		return errors.New("Lanxin OAuth client configuration is too long")
+	}
+	if (c.LanxinOAuthAppID != "" || c.LanxinOAuthAppSecret != "") &&
+		(c.LanxinOAuthAuthorizeURL == "" || c.LanxinOAuthAPIBaseURL == "") {
+		return errors.New("LANXIN_OAUTH_AUTHORIZE_URL and LANXIN_OAUTH_API_BASE_URL are required when Lanxin OAuth is configured")
+	}
+	if c.LanxinOAuthAuthorizeURL != "" {
+		parsed, err := url.ParseRequestURI(c.LanxinOAuthAuthorizeURL)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+			return errors.New("LANXIN_OAUTH_AUTHORIZE_URL must be an absolute HTTP(S) URL")
+		}
+	}
+	if c.LanxinOAuthAPIBaseURL != "" {
+		parsed, err := url.ParseRequestURI(c.LanxinOAuthAPIBaseURL)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+			return errors.New("LANXIN_OAUTH_API_BASE_URL must be an absolute HTTP(S) URL")
+		}
+	}
+	if c.AppEnv == "production" && c.LanxinOAuthEnabled() {
+		if !strings.HasPrefix(c.LanxinOAuthAuthorizeURL, "https://") {
+			return errors.New("production Lanxin OAuth authorization URL must use HTTPS")
+		}
+		if !strings.HasPrefix(c.LanxinOAuthAPIBaseURL, "https://") {
+			return errors.New("production Lanxin OAuth API base URL must use HTTPS")
+		}
+	}
 	return nil
 }
 
@@ -257,6 +297,15 @@ func (c Config) GoogleOAuthEnabled() bool {
 
 func (c Config) GoogleOAuthCallbackURL() string {
 	return strings.TrimRight(c.ConsoleOrigin, "/") + "/api/v1/auth/google/callback"
+}
+
+func (c Config) LanxinOAuthEnabled() bool {
+	return c.LanxinOAuthAppID != "" && c.LanxinOAuthAppSecret != "" &&
+		c.LanxinOAuthAuthorizeURL != "" && c.LanxinOAuthAPIBaseURL != ""
+}
+
+func (c Config) LanxinOAuthCallbackURL() string {
+	return strings.TrimRight(c.ConsoleOrigin, "/") + "/api/v1/auth/lanxin/callback"
 }
 
 func (c Config) EmailDeliveryEnabled() bool {

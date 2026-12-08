@@ -42,6 +42,7 @@ import {
 } from './pages/AdminPages'
 import { ConnectionsPage, ConnectionDetailPage } from './pages/ConnectionsPage'
 import { OnboardingPage } from './pages/OnboardingPage'
+import { ModelsPage } from './pages/ModelsPage'
 import { OverviewPage } from './pages/OverviewPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { UsagePage } from './pages/UsagePage'
@@ -64,10 +65,12 @@ const authModes: Record<string, AuthMode> = {
 }
 
 const mainNav = [
-  { path: '/app/overview', label: '概览', icon: ChartLineUp },
-  { path: '/app/access-keys', label: '访问密钥', icon: Key },
-  { path: '/app/usage', label: '用量与请求', icon: ChartBar },
-  { path: '/app/settings', label: '设置', icon: GearSix },
+  { path: '/app/overview', label: '概览', icon: ChartLineUp, requiresExternalAccessKeys: false },
+  { path: '/app/models', label: '可用模型', icon: Cube, requiresExternalAccessKeys: false },
+  { path: '/app/connections', label: '自由上游', icon: Plugs, requiresExternalAccessKeys: false },
+  { path: '/app/access-keys', label: '访问密钥', icon: Key, requiresExternalAccessKeys: true },
+  { path: '/app/usage', label: '用量与请求', icon: ChartBar, requiresExternalAccessKeys: false },
+  { path: '/app/settings', label: '设置', icon: GearSix, requiresExternalAccessKeys: false },
 ]
 
 const adminNav = [
@@ -75,7 +78,6 @@ const adminNav = [
   { path: '/admin/usage', label: '用量', icon: ChartBar },
   { path: '/admin/models', label: '模型与渠道', icon: Cube },
   { path: '/admin/feedback', label: 'Syntropy 问题', icon: ChatCircleDots },
-  { path: '/app/connections', label: '自有上游', icon: Plugs },
   { path: '/admin/health', label: '系统状态', icon: Pulse },
   { path: '/admin/audit', label: '日志中心', icon: ListMagnifyingGlass },
 ]
@@ -138,6 +140,8 @@ export default function App() {
   const [githubOAuthSignupEnabled, setGitHubOAuthSignupEnabled] = useState(false)
   const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(false)
   const [googleOAuthSignupEnabled, setGoogleOAuthSignupEnabled] = useState(false)
+  const [lanxinOAuthEnabled, setLanxinOAuthEnabled] = useState(false)
+  const [lanxinOAuthSignupEnabled, setLanxinOAuthSignupEnabled] = useState(false)
   const [emailDeliveryEnabled, setEmailDeliveryEnabled] = useState(false)
   const [syntropyIssuesEnabled, setSyntropyIssuesEnabled] = useState(false)
   const requestedAuthMode = authModes[path]
@@ -150,7 +154,7 @@ export default function App() {
   const pageTitles: Record<string, string> = {
     '/login': '登录', '/register': '注册', '/verify-email': '验证邮箱',
     '/forgot-password': '找回密码', '/reset-password': '重设密码', '/authorize': '授权桌面应用',
-    '/app/overview': '概览', '/app/onboarding': '首次接入', '/app/connections': '自有上游',
+    '/app/overview': '概览', '/app/onboarding': '首次接入', '/app/models': '可用模型', '/app/connections': '自由上游',
     '/app/access-keys': '访问密钥', '/app/usage': '用量与请求', '/app/settings': '设置',
     '/admin/users': '用户管理', '/admin/usage': '用量总览', '/admin/models': '模型与渠道',
     '/admin/feedback': 'Syntropy 问题', '/admin/health': '系统状态', '/admin/audit': '日志中心',
@@ -176,9 +180,9 @@ export default function App() {
     window.setTimeout(() => dismissToast(id), 4200)
   }, [dismissToast])
 
-  const loadWorkspace = useCallback(async () => {
+  const loadWorkspace = useCallback(async (externalAccessKeysEnabled = false) => {
     const [connectionResult, keyResult, modelResult, providerResult, usageResult, trendResult, requestResult] = await Promise.all([
-      api.listConnections(), api.listAccessKeys(), api.listModels(), api.listProviders(), api.usageSummary('30d'),
+      api.listConnections(), externalAccessKeysEnabled ? api.listAccessKeys() : Promise.resolve({ data: [] }), api.listModels(), api.listProviders(), api.usageSummary('30d'),
       api.usageTimeseries('30d'), api.listRequests('30d', 50),
     ])
     setConnections(connectionResult.data)
@@ -194,7 +198,7 @@ export default function App() {
     setSession(next)
     setCsrfToken(next.csrf_token)
     try {
-      await loadWorkspace()
+      await loadWorkspace(next.user.externalAccessKeysEnabled)
     } catch (err) {
       notify('工作区数据加载失败', err instanceof Error ? err.message : '请刷新页面后重试。', 'danger')
     }
@@ -218,6 +222,8 @@ export default function App() {
         setGitHubOAuthSignupEnabled(configResult.value.github_oauth_signup_enabled)
         setGoogleOAuthEnabled(configResult.value.google_oauth_enabled)
         setGoogleOAuthSignupEnabled(configResult.value.google_oauth_signup_enabled)
+        setLanxinOAuthEnabled(configResult.value.lanxin_oauth_enabled)
+        setLanxinOAuthSignupEnabled(configResult.value.lanxin_oauth_signup_enabled)
         setEmailDeliveryEnabled(configResult.value.email_delivery_enabled)
         setSyntropyIssuesEnabled(configResult.value.syntropy_issues_enabled)
       }
@@ -251,6 +257,8 @@ export default function App() {
     if (!protectedPath) return
     if (session) {
       if (path.startsWith('/admin') && !session.user.isPlatformAdmin) navigate('/app/overview')
+      if (path.startsWith('/app/access-keys') && !session.user.externalAccessKeysEnabled) navigate('/app/models')
+      if (path === '/app/onboarding' && !session.user.externalAccessKeysEnabled) navigate('/app/models')
       return
     }
     api.session().then(applySession).catch(() => {
@@ -285,12 +293,12 @@ export default function App() {
 
   const refreshWorkspace = useCallback(async () => {
     try {
-      await loadWorkspace()
+      await loadWorkspace(session?.user.externalAccessKeysEnabled)
       notify('控制台数据已刷新')
     } catch (err) {
       notify('刷新失败', err instanceof Error ? err.message : '请稍后重试。', 'danger')
     }
-  }, [loadWorkspace, notify])
+  }, [loadWorkspace, notify, session?.user.externalAccessKeysEnabled])
 
   if (!ready) {
     return <div className="auth-shell"><div className="auth-form-column"><div className="auth-card"><p>正在加载控制台…</p></div></div></div>
@@ -301,6 +309,7 @@ export default function App() {
         session={session}
         githubEnabled={githubOAuthEnabled}
         googleEnabled={googleOAuthEnabled}
+        lanxinEnabled={lanxinOAuthEnabled}
       />
     )
   }
@@ -314,6 +323,8 @@ export default function App() {
         githubOAuthSignupEnabled={githubOAuthSignupEnabled}
         googleOAuthEnabled={googleOAuthEnabled}
         googleOAuthSignupEnabled={googleOAuthSignupEnabled}
+        lanxinOAuthEnabled={lanxinOAuthEnabled}
+        lanxinOAuthSignupEnabled={lanxinOAuthSignupEnabled}
         emailDeliveryEnabled={emailDeliveryEnabled}
       />
     )
@@ -329,15 +340,16 @@ export default function App() {
     <>
       <ConsoleShell path={path} navigate={navigate} theme={theme} setTheme={setTheme} session={session} onLogout={logout} connections={connections} accessKeys={accessKeys} environment={environment} syntropyIssuesEnabled={syntropyIssuesEnabled} onOpenFeedback={() => setFeedbackOpen(true)}>
         {(path === '/' || path === '/app' || path === '/app/overview') && (
-          <OverviewPage connections={connections} accessKeys={accessKeys} navigate={navigate} copied={notify} summary={summary} trend={trend} requests={requests} onRefresh={refreshWorkspace} />
+          <OverviewPage connections={connections} accessKeys={accessKeys} externalAccessKeysEnabled={session?.user.externalAccessKeysEnabled ?? false} navigate={navigate} copied={notify} summary={summary} trend={trend} requests={requests} onRefresh={refreshWorkspace} />
         )}
-        {path === '/app/onboarding' && <OnboardingPage connections={connections} models={models} providers={providers} setConnections={setConnections} setAccessKeys={setAccessKeys} setModels={setModels} navigate={navigate} notify={notify} />}
+        {path === '/app/onboarding' && <OnboardingPage connections={connections} models={models.filter((model) => model.sources?.includes('personal'))} providers={providers} setConnections={setConnections} setAccessKeys={setAccessKeys} setModels={setModels} navigate={navigate} notify={notify} />}
+        {path === '/app/models' && <ModelsPage models={models} />}
         {path === '/app/connections' && <ConnectionsPage connections={connections} providers={providers} setConnections={setConnections} setModels={setModels} navigate={navigate} notify={notify} />}
         {path.startsWith('/app/connections/') && (
           <ConnectionDetailPage connectionId={path.split('/').at(-1) ?? ''} connections={connections} setConnections={setConnections} navigate={navigate} notify={notify} />
         )}
         {(path === '/app/access-keys' || path.startsWith('/app/access-keys/')) && (
-          <AccessKeysPage accessKeys={accessKeys} setAccessKeys={setAccessKeys} models={models} summary={summary} notify={notify} initialKeyId={path.startsWith('/app/access-keys/') ? path.split('/').at(-1) : undefined} />
+          <AccessKeysPage accessKeys={accessKeys} setAccessKeys={setAccessKeys} models={models.filter((model) => model.sources?.includes('personal'))} summary={summary} notify={notify} initialKeyId={path.startsWith('/app/access-keys/') ? path.split('/').at(-1) : undefined} />
         )}
         {path === '/app/usage' && <UsagePage models={models} notify={notify} />}
         {path === '/app/settings' && <SettingsPage theme={theme} setTheme={setTheme} notify={notify} session={session} onLogout={logout} onProfileUpdated={handleProfileUpdated} onOpenConnections={() => navigate('/app/connections')} />}
@@ -347,7 +359,7 @@ export default function App() {
         {path === '/admin/feedback' && <AdminFeedbackPage notify={notify} />}
         {path === '/admin/health' && <AdminHealthPage notify={notify} />}
         {path === '/admin/audit' && <AdminAuditPage notify={notify} />}
-        {!['/', '/app', '/app/overview', '/app/onboarding', '/app/connections', '/app/access-keys', '/app/usage', '/app/settings', '/admin/users', '/admin/usage', '/admin/models', '/admin/feedback', '/admin/health', '/admin/audit'].includes(path) && !path.startsWith('/app/connections/') && !path.startsWith('/app/access-keys/') && <NotFoundPage navigate={navigate} />}
+        {!['/', '/app', '/app/overview', '/app/onboarding', '/app/models', '/app/connections', '/app/access-keys', '/app/usage', '/app/settings', '/admin/users', '/admin/usage', '/admin/models', '/admin/feedback', '/admin/health', '/admin/audit'].includes(path) && !path.startsWith('/app/connections/') && !path.startsWith('/app/access-keys/') && <NotFoundPage navigate={navigate} />}
       </ConsoleShell>
       {syntropyIssuesEnabled && <FeedbackComposer open={feedbackOpen} onClose={() => setFeedbackOpen(false)} notify={notify} />}
       <ToastHost toasts={toasts} onDismiss={dismissToast} />
@@ -389,10 +401,11 @@ function ConsoleShell({
   }, [path])
 
   const isPlatformAdmin = Boolean(session?.user.isPlatformAdmin)
-  const allNav = isPlatformAdmin ? [...mainNav, ...adminNav] : mainNav
+  const workspaceNav = mainNav.filter((item) => !item.requiresExternalAccessKeys || session?.user.externalAccessKeysEnabled)
+  const allNav = isPlatformAdmin ? [...workspaceNav, ...adminNav] : workspaceNav
   const current =
     allNav.find((item) => path.startsWith(item.path))?.label ??
-    (path === '/' ? '概览' : path.startsWith('/app/onboarding') ? '首次接入' : path.startsWith('/app/connections') ? '自有上游' : '控制台')
+    (path === '/' ? '概览' : path.startsWith('/app/onboarding') ? '首次接入' : path.startsWith('/app/connections') ? '自由上游' : '控制台')
 
   return (
     <div className="app-shell">
@@ -423,7 +436,7 @@ function ConsoleShell({
         <nav className="sidebar-nav" aria-label="主导航">
           <div className="nav-section">
             <span className="nav-section-label">工作区</span>
-            {mainNav.map(({ path: itemPath, label, icon: Icon }) => (
+            {workspaceNav.map(({ path: itemPath, label, icon: Icon }) => (
               <a
                 key={itemPath}
                 href={itemPath}
@@ -556,7 +569,7 @@ function UserMenu({
         <div className="user-panel-head"><span className="avatar avatar--large">{avatarText}</span><div><strong>{displayName}</strong><span>{email}</span></div></div>
         <div className="user-panel-links">
           <button type="button" onClick={() => navigate('/app/settings')}><GearSix size={16} /> 账户设置</button>
-          <button type="button" onClick={() => navigate('/app/onboarding')}><Cube size={16} /> 接入向导</button>
+          {session?.user.externalAccessKeysEnabled && <button type="button" onClick={() => navigate('/app/onboarding')}><Cube size={16} /> 接入向导</button>}
           {syntropyIssuesEnabled && (
             <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); onOpenFeedback() }}><ChatCircleDots size={16} /> 上报 Syntropy 问题</button>
           )}

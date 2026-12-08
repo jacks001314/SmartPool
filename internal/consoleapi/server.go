@@ -36,6 +36,7 @@ type Server struct {
 	gateway        *gateway.Service
 	githubOAuth    oauth.Provider
 	googleOAuth    oauth.Provider
+	lanxinOAuth    oauth.Provider
 	syntropyIssues syntropyissues.Reporter
 	logger         *slog.Logger
 	redisPing      func(context.Context) error
@@ -63,6 +64,12 @@ func WithGitHubOAuthProvider(provider oauth.Provider) Option {
 func WithGoogleOAuthProvider(provider oauth.Provider) Option {
 	return func(server *Server) {
 		server.googleOAuth = provider
+	}
+}
+
+func WithLanxinOAuthProvider(provider oauth.Provider) Option {
+	return func(server *Server) {
+		server.lanxinOAuth = provider
 	}
 }
 
@@ -98,6 +105,13 @@ func New(cfg config.Config, st store.Store, authService *auth.Service, connectio
 			JWKSConnect: cfg.GoogleOAuthJWKSConnect,
 		})
 	}
+	if cfg.LanxinOAuthEnabled() {
+		server.lanxinOAuth = oauth.NewLanxin(oauth.LanxinConfig{
+			AppID: cfg.LanxinOAuthAppID, AppSecret: cfg.LanxinOAuthAppSecret,
+			RedirectURL: cfg.LanxinOAuthCallbackURL(), AuthorizeURL: cfg.LanxinOAuthAuthorizeURL,
+			APIBaseURL: cfg.LanxinOAuthAPIBaseURL,
+		})
+	}
 	for _, option := range options {
 		option(server)
 	}
@@ -120,6 +134,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/auth/github/callback", s.handleGitHubOAuthCallback)
 	mux.HandleFunc("GET /api/v1/auth/google/start", s.handleGoogleOAuthStart)
 	mux.HandleFunc("GET /api/v1/auth/google/callback", s.handleGoogleOAuthCallback)
+	mux.HandleFunc("GET /api/v1/auth/lanxin/start", s.handleLanxinOAuthStart)
+	mux.HandleFunc("GET /api/v1/auth/lanxin/callback", s.handleLanxinOAuthCallback)
 	mux.HandleFunc("POST /api/v1/auth/password-reset/request", s.handlePasswordResetRequest)
 	mux.HandleFunc("POST /api/v1/auth/password-reset/confirm", s.handlePasswordResetConfirm)
 
@@ -148,13 +164,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/connections/{id}/enable", s.protected(s.handleEnableConnection, true))
 	mux.HandleFunc("GET /api/v1/connections/{id}/models", s.protected(s.handleConnectionModels, false))
 
-	mux.HandleFunc("GET /api/v1/access-keys", s.protected(s.handleListAccessKeys, false))
-	mux.HandleFunc("POST /api/v1/access-keys", s.protected(s.handleCreateAccessKey, true))
-	mux.HandleFunc("GET /api/v1/access-keys/{id}", s.protected(s.handleGetAccessKey, false))
-	mux.HandleFunc("PATCH /api/v1/access-keys/{id}", s.protected(s.handleUpdateAccessKey, true))
-	mux.HandleFunc("DELETE /api/v1/access-keys/{id}", s.protected(s.handleDeleteAccessKey, true))
-	mux.HandleFunc("POST /api/v1/access-keys/{id}/revoke", s.protected(s.handleRevokeAccessKey, true))
-	mux.HandleFunc("GET /api/v1/access-keys/{id}/usage", s.protected(s.handleAccessKeyUsage, false))
+	mux.HandleFunc("GET /api/v1/access-keys", s.protected(s.requireExternalAccessKeys(s.handleListAccessKeys), false))
+	mux.HandleFunc("POST /api/v1/access-keys", s.protected(s.requireExternalAccessKeys(s.handleCreateAccessKey), true))
+	mux.HandleFunc("GET /api/v1/access-keys/{id}", s.protected(s.requireExternalAccessKeys(s.handleGetAccessKey), false))
+	mux.HandleFunc("PATCH /api/v1/access-keys/{id}", s.protected(s.requireExternalAccessKeys(s.handleUpdateAccessKey), true))
+	mux.HandleFunc("DELETE /api/v1/access-keys/{id}", s.protected(s.requireExternalAccessKeys(s.handleDeleteAccessKey), true))
+	mux.HandleFunc("POST /api/v1/access-keys/{id}/revoke", s.protected(s.requireExternalAccessKeys(s.handleRevokeAccessKey), true))
+	mux.HandleFunc("GET /api/v1/access-keys/{id}/usage", s.protected(s.requireExternalAccessKeys(s.handleAccessKeyUsage), false))
 
 	mux.HandleFunc("POST /api/v1/feedback", s.protected(s.handleCreateFeedback, true))
 	mux.HandleFunc("GET /api/v1/models", s.protected(s.handleListModels, false))
@@ -167,6 +183,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/admin/users", s.admin(s.handleAdminUsers))
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/suspend", s.admin(s.handleAdminSuspendUser))
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/restore", s.admin(s.handleAdminRestoreUser))
+	mux.HandleFunc("PATCH /api/v1/admin/users/{id}/external-access-keys", s.admin(s.handleAdminSetExternalAccessKeys))
 	mux.HandleFunc("GET /api/v1/admin/models", s.admin(s.handleAdminModels))
 	mux.HandleFunc("GET /api/v1/admin/platform-connections", s.admin(s.handleAdminPlatformConnections))
 	mux.HandleFunc("POST /api/v1/admin/platform-connections", s.admin(s.handleAdminCreatePlatformConnection))
@@ -219,8 +236,10 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, _ *http.Request) {
 		"environment":                 s.cfg.AppEnv,
 		"github_oauth_enabled":        s.cfg.GitHubOAuthEnabled() && s.githubOAuth != nil,
 		"google_oauth_enabled":        s.cfg.GoogleOAuthEnabled() && s.googleOAuth != nil,
+		"lanxin_oauth_enabled":        s.cfg.LanxinOAuthEnabled() && s.lanxinOAuth != nil,
 		"github_oauth_signup_enabled": s.cfg.GitHubOAuthAllowSignup,
 		"google_oauth_signup_enabled": s.cfg.GoogleOAuthAllowSignup,
+		"lanxin_oauth_signup_enabled": s.cfg.LanxinOAuthAllowSignup,
 		"email_delivery_enabled":      s.cfg.EmailDeliveryEnabled(),
 		"syntropy_issues_enabled":     s.syntropyIssues != nil,
 	})
@@ -234,6 +253,17 @@ func (s *Server) protected(next http.HandlerFunc, mutating bool) http.HandlerFun
 		}
 		next(w, r)
 	})
+}
+
+func (s *Server) requireExternalAccessKeys(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rc, ok := s.requestContext(r)
+		if !ok || !rc.Session.User.ExternalAccessKeysEnabled {
+			writeError(w, r, apperr.New(http.StatusForbidden, "external_access_keys_disabled", "External access keys are not enabled for this account. Connect through the Syntropy app instead."))
+			return
+		}
+		next(w, r)
+	}
 }
 
 func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {

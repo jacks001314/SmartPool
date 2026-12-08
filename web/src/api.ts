@@ -13,6 +13,7 @@ export interface UserInfo {
   displayName: string
   status: string
   isPlatformAdmin: boolean
+  externalAccessKeysEnabled: boolean
   emailVerifiedAt?: string
   lastLoginAt?: string
   createdAt: string
@@ -32,6 +33,8 @@ export interface PublicConfig {
   github_oauth_signup_enabled: boolean
   google_oauth_enabled: boolean
   google_oauth_signup_enabled: boolean
+  lanxin_oauth_enabled: boolean
+  lanxin_oauth_signup_enabled: boolean
   email_delivery_enabled: boolean
   syntropy_issues_enabled: boolean
   environment: string
@@ -59,6 +62,7 @@ export interface AdminUser {
   displayName: string
   status: string
   isPlatformAdmin: boolean
+  externalAccessKeysEnabled: boolean
   emailVerifiedAt?: string
   lastLoginAt?: string
   createdAt: string
@@ -456,6 +460,7 @@ export const api = {
     }),
   adminSuspendUser: (id: string) => request<{ message: string }>(`/admin/users/${id}/suspend`, { method: 'POST' }),
   adminRestoreUser: (id: string) => request<{ message: string }>(`/admin/users/${id}/restore`, { method: 'POST' }),
+  adminSetExternalAccessKeys: (id: string, enabled: boolean) => request<{ message: string }>(`/admin/users/${id}/external-access-keys`, { method: 'PATCH', body: { enabled } }),
   adminUpdateModel: (
     id: string,
     update: {

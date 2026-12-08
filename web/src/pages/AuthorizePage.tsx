@@ -1,4 +1,4 @@
-import { CheckCircle, GlobeHemisphereWest, ShieldCheck, XCircle } from '@phosphor-icons/react'
+import { CheckCircle, GlobeHemisphereWest, QrCode, ShieldCheck, XCircle } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
 import { api, type SessionResponse } from '../api'
 import { Button, Card } from '../components/ui'
@@ -18,9 +18,10 @@ type Props = {
   session: SessionResponse | null
   githubEnabled: boolean
   googleEnabled: boolean
+  lanxinEnabled: boolean
 }
 
-export function AuthorizePage({ session, githubEnabled, googleEnabled }: Props) {
+export function AuthorizePage({ session, githubEnabled, googleEnabled, lanxinEnabled }: Props) {
   const authorizationId = new URLSearchParams(window.location.search).get('authorization_id') ?? ''
   const [authorization, setAuthorization] = useState<Authorization | null>(null)
   const [loading, setLoading] = useState(Boolean(session && authorizationId))
@@ -106,7 +107,12 @@ export function AuthorizePage({ session, githubEnabled, googleEnabled }: Props) 
                   <GlobeHemisphereWest size={18} /> 使用 Google 登录
                 </a>
               ) : null}
-              {!githubEnabled && !googleEnabled ? (
+              {lanxinEnabled ? (
+                <a className="button button--secondary" href={`/api/v1/auth/lanxin/start?return_to=${encodeURIComponent(returnTo)}`}>
+                  <QrCode size={18} /> 蓝信扫码登录
+                </a>
+              ) : null}
+              {!githubEnabled && !googleEnabled && !lanxinEnabled ? (
                 <a className="button button--primary" href={`/login?return_to=${encodeURIComponent(returnTo)}`}>
                   使用邮箱登录
                 </a>
