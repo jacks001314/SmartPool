@@ -68,7 +68,7 @@ func scanUser(row rowScanner) (*store.User, error) {
 	err := row.Scan(
 		&user.ID, &user.Email, &user.DisplayName, &user.PasswordHash,
 		&user.EmailVerifiedAt, &user.Status, &user.IsPlatformAdmin,
-		&user.LastLoginAt, &user.CreatedAt, &user.UpdatedAt,
+		&user.ExternalAccessKeysEnabled, &user.LastLoginAt, &user.CreatedAt, &user.UpdatedAt,
 	)
 	if err != nil {
 		return nil, mapErr(err)
@@ -94,9 +94,9 @@ func (s *Store) createUser(ctx context.Context, user *store.User, tenant *store.
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	_, err = tx.Exec(ctx, `INSERT INTO users
-		(id, email, display_name, password_hash, email_verified_at, status, is_platform_admin, last_login_at, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-		user.ID, user.Email, user.DisplayName, user.PasswordHash, user.EmailVerifiedAt, user.Status, user.IsPlatformAdmin, user.LastLoginAt, user.CreatedAt, user.UpdatedAt)
+		(id, email, display_name, password_hash, email_verified_at, status, is_platform_admin, external_access_keys_enabled, last_login_at, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		user.ID, user.Email, user.DisplayName, user.PasswordHash, user.EmailVerifiedAt, user.Status, user.IsPlatformAdmin, user.ExternalAccessKeysEnabled, user.LastLoginAt, user.CreatedAt, user.UpdatedAt)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -155,11 +155,11 @@ func (s *Store) UpdateExternalIdentity(ctx context.Context, identity *store.Exte
 	return nil
 }
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (*store.User, error) {
-	return scanUser(s.pool.QueryRow(ctx, `SELECT id, email, display_name, password_hash, email_verified_at, status, is_platform_admin, last_login_at, created_at, updated_at FROM users WHERE email=$1`, email))
+	return scanUser(s.pool.QueryRow(ctx, `SELECT id, email, display_name, password_hash, email_verified_at, status, is_platform_admin, external_access_keys_enabled, last_login_at, created_at, updated_at FROM users WHERE email=$1`, email))
 }
 
 func (s *Store) GetUserByID(ctx context.Context, id string) (*store.User, error) {
-	return scanUser(s.pool.QueryRow(ctx, `SELECT id, email, display_name, password_hash, email_verified_at, status, is_platform_admin, last_login_at, created_at, updated_at FROM users WHERE id=$1`, id))
+	return scanUser(s.pool.QueryRow(ctx, `SELECT id, email, display_name, password_hash, email_verified_at, status, is_platform_admin, external_access_keys_enabled, last_login_at, created_at, updated_at FROM users WHERE id=$1`, id))
 }
 
 func (s *Store) GetPersonalTenant(ctx context.Context, userID string) (*store.Tenant, error) {
@@ -224,11 +224,22 @@ func (s *Store) SetUserStatus(ctx context.Context, userID, status string, at tim
 	return nil
 }
 
+func (s *Store) SetUserExternalAccessKeys(ctx context.Context, userID string, enabled bool, at time.Time) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE users SET external_access_keys_enabled=$2, updated_at=$3 WHERE id=$1`, userID, enabled, at)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) ListUsers(ctx context.Context, query string, limit int) ([]store.User, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id, email, display_name, password_hash, email_verified_at, status, is_platform_admin, last_login_at, created_at, updated_at
+	rows, err := s.pool.Query(ctx, `SELECT id, email, display_name, password_hash, email_verified_at, status, is_platform_admin, external_access_keys_enabled, last_login_at, created_at, updated_at
 		FROM users
 		WHERE ($1='' OR email ILIKE '%'||$1||'%' OR display_name ILIKE '%'||$1||'%')
 		ORDER BY created_at DESC LIMIT $2`, query, limit)
@@ -290,7 +301,7 @@ func (s *Store) CreateSession(ctx context.Context, session *store.Session) error
 func (s *Store) GetSession(ctx context.Context, tokenHash []byte, now time.Time) (*store.SessionContext, error) {
 	row := s.pool.QueryRow(ctx, `SELECT
 			s.id, s.user_id, s.token_hash, s.ip_hash, s.user_agent, s.expires_at, s.revoked_at, s.last_seen_at, s.created_at,
-			u.id, u.email, u.display_name, u.password_hash, u.email_verified_at, u.status, u.is_platform_admin, u.last_login_at, u.created_at, u.updated_at,
+			u.id, u.email, u.display_name, u.password_hash, u.email_verified_at, u.status, u.is_platform_admin, u.external_access_keys_enabled, u.last_login_at, u.created_at, u.updated_at,
 			t.id, t.kind, t.name, t.status, t.created_at, t.updated_at
 		FROM login_sessions s
 		JOIN users u ON u.id=s.user_id
@@ -303,7 +314,7 @@ func (s *Store) GetSession(ctx context.Context, tokenHash []byte, now time.Time)
 		&sc.Session.ID, &sc.Session.UserID, &sc.Session.TokenHash, &sc.Session.IPHash, &sc.Session.UserAgent,
 		&sc.Session.ExpiresAt, &sc.Session.RevokedAt, &sc.Session.LastSeenAt, &sc.Session.CreatedAt,
 		&sc.User.ID, &sc.User.Email, &sc.User.DisplayName, &sc.User.PasswordHash, &sc.User.EmailVerifiedAt,
-		&sc.User.Status, &sc.User.IsPlatformAdmin, &sc.User.LastLoginAt, &sc.User.CreatedAt, &sc.User.UpdatedAt,
+		&sc.User.Status, &sc.User.IsPlatformAdmin, &sc.User.ExternalAccessKeysEnabled, &sc.User.LastLoginAt, &sc.User.CreatedAt, &sc.User.UpdatedAt,
 		&sc.Tenant.ID, &sc.Tenant.Kind, &sc.Tenant.Name, &sc.Tenant.Status, &sc.Tenant.CreatedAt, &sc.Tenant.UpdatedAt,
 	)
 	if err != nil {

@@ -234,6 +234,19 @@ func (s *Store) SetUserStatus(_ context.Context, userID, status string, at time.
 	return nil
 }
 
+func (s *Store) SetUserExternalAccessKeys(_ context.Context, userID string, enabled bool, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.users[userID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	user.ExternalAccessKeysEnabled = enabled
+	user.UpdatedAt = at
+	s.users[userID] = user
+	return nil
+}
+
 func (s *Store) ListUsers(_ context.Context, query string, limit int) ([]store.User, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -622,7 +635,7 @@ func (s *Store) FindAccessKeyByHash(_ context.Context, hash []byte) (*store.Acce
 		return nil, store.ErrNotFound
 	}
 	tenant := s.tenants[key.TenantID]
-	return &store.AccessKeyAuth{Key: cloneAccessKey(key), UserStatus: user.Status, TenantStatus: tenant.Status, UserEmail: user.Email}, nil
+	return &store.AccessKeyAuth{Key: cloneAccessKey(key), UserStatus: user.Status, ExternalAccessKeysEnabled: user.ExternalAccessKeysEnabled, TenantStatus: tenant.Status, UserEmail: user.Email}, nil
 }
 
 func (s *Store) TouchAccessKey(_ context.Context, id string, at time.Time) error {

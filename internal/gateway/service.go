@@ -91,11 +91,14 @@ func (s *Service) Authenticate(ctx context.Context, authorization string) (*Prin
 	if auth.TenantStatus != store.TenantActive {
 		return nil, apperr.New(403, "tenant_suspended", "This workspace is suspended.")
 	}
-	_ = s.store.TouchAccessKey(ctx, auth.Key.ID, now)
-	auth.Key.KeyHash = nil
 	if auth.Key.CredentialSource == "" {
 		auth.Key.CredentialSource = store.CredentialSourceOwned
 	}
+	if auth.Key.CredentialSource == store.CredentialSourceOwned && !auth.ExternalAccessKeysEnabled {
+		return nil, apperr.New(403, "external_access_keys_disabled", "External access keys are not enabled for this account. Connect through the Syntropy app instead.")
+	}
+	_ = s.store.TouchAccessKey(ctx, auth.Key.ID, now)
+	auth.Key.KeyHash = nil
 	return &Principal{AccessKey: auth.Key, TenantID: auth.Key.TenantID, UserID: auth.Key.UserID, UserEmail: auth.UserEmail, KeyName: auth.Key.Name}, nil
 }
 

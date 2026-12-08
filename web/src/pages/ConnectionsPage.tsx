@@ -188,7 +188,7 @@ export function ConnectionsPage({
   return (
     <div className="page-stack">
       <PageHeader
-        title="自有上游"
+        title="自由上游"
         actions={<Button variant="primary" icon={Plus} onClick={openAdd}>添加连接</Button>}
       />
 
@@ -212,7 +212,7 @@ export function ConnectionsPage({
             value={search}
             onChange={setSearch}
             placeholder="搜索连接名称或 Provider"
-            label="搜索自有上游"
+            label="搜索自由上游"
           />
           <div className="toolbar-actions">
             <Select
@@ -232,7 +232,7 @@ export function ConnectionsPage({
         {filtered.length === 0 ? (
           <EmptyState
             icon={connections.length === 0 ? Plus : Warning}
-            title={connections.length === 0 ? '还没有自有上游' : '没有匹配的连接'}
+            title={connections.length === 0 ? '还没有自由上游' : '没有匹配的连接'}
             description={
               connections.length === 0
                 ? '适用于个人配额、企业 Key 或自建中转。'
@@ -240,7 +240,7 @@ export function ConnectionsPage({
             }
             action={
               connections.length === 0 ? (
-                <Button variant="primary" icon={Plus} onClick={openAdd}>添加自有上游</Button>
+                <Button variant="primary" icon={Plus} onClick={openAdd}>添加自由上游</Button>
               ) : (
                 <Button onClick={() => { setSearch(''); setStatusFilter('all') }}>清除筛选</Button>
               )
@@ -478,7 +478,7 @@ function ConnectionFormDrawer({
     <Modal
       open={open}
       onClose={onClose}
-      title={connection ? '编辑自有上游' : '添加自有上游'}
+      title={connection ? '编辑自由上游' : '添加自由上游'}
       description={connection ? '更新连接名称、启用状态或轮换上游凭据。' : '凭据通过验证后才会保存，完整 Key 保存后不可读回。'}
       variant="drawer"
       width={580}
@@ -637,7 +637,7 @@ function DeleteConnectionModal({
     <Modal
       open={Boolean(connection)}
       onClose={() => { setConfirmation(''); onClose() }}
-      title="删除自有上游"
+      title="删除自由上游"
       description="这是不可撤销的凭据删除操作。"
       width={500}
       footer={
@@ -704,9 +704,9 @@ export function ConnectionDetailPage({
       <div className="page-stack">
         <EmptyState
           icon={Warning}
-          title="自有上游不存在"
+          title="自由上游不存在"
           description="它可能已被删除，或链接中的连接 ID 不正确。"
-          action={<Button variant="primary" onClick={() => navigate('/app/connections')}>返回自有上游</Button>}
+          action={<Button variant="primary" onClick={() => navigate('/app/connections')}>返回自由上游</Button>}
         />
       </div>
     )
@@ -754,7 +754,7 @@ export function ConnectionDetailPage({
   return (
     <div className="page-stack">
       <button type="button" className="back-link" onClick={() => navigate('/app/connections')}>
-        <ArrowLeft size={16} /> 返回自有上游
+        <ArrowLeft size={16} /> 返回自由上游
       </button>
       <PageHeader
         eyebrow={providerLabel(connection.provider)}

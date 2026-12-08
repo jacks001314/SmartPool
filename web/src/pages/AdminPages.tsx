@@ -246,6 +246,25 @@ export function AdminUsersPage({ notify }: { notify: Notify }) {
     }
   }
 
+  async function toggleExternalAccessKeys(user: AdminUser) {
+    setBusyUser(user.id)
+    try {
+      await api.adminSetExternalAccessKeys(user.id, !user.externalAccessKeysEnabled)
+      await load(search)
+      notify(
+        user.externalAccessKeysEnabled ? '外部访问密钥已关闭' : '外部访问密钥已开放',
+        user.externalAccessKeysEnabled
+          ? `${user.displayName || user.email} 只能通过 Syntropy App 使用平台模型。`
+          : `${user.displayName || user.email} 现在可以创建并使用外部访问密钥。`,
+        user.externalAccessKeysEnabled ? 'info' : 'success',
+      )
+    } catch (err) {
+      notify('访问密钥权限更新失败', err instanceof Error ? err.message : '请稍后重试。', 'danger')
+    } finally {
+      setBusyUser(null)
+    }
+  }
+
   return (
     <div className="page-stack">
       <PageHeader
@@ -308,6 +327,12 @@ export function AdminUsersPage({ notify }: { notify: Notify }) {
                         <div className="user-account-state">
                           <UserStatus status={user.status} />
                           <span className="tag">{user.isPlatformAdmin ? '平台管理员' : '用户'}</span>
+                          <Switch
+                            checked={user.externalAccessKeysEnabled}
+                            disabled={busyUser === user.id || user.status === 'deleted'}
+                            label="允许外部访问密钥"
+                            onChange={() => void toggleExternalAccessKeys(user)}
+                          />
                         </div>
                       </td>
                       <td data-label="30 天请求">

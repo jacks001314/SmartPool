@@ -22,6 +22,7 @@ export interface ModelOption {
   outputPriceMicros?: number
   cachedInputPriceMicros?: number
   pricingConfigured?: boolean
+  sources?: Array<'platform' | 'personal'>
 }
 
 export interface ModelConnection {

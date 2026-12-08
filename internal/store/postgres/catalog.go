@@ -394,7 +394,7 @@ func (s *Store) FindAccessKeyByHash(ctx context.Context, hash []byte) (*store.Ac
 			k.id, k.tenant_id, k.user_id, k.name, k.key_prefix, k.key_hash, k.secret_last4,
 			k.allowed_models, k.credential_source, k.monthly_budget_micros, k.rpm_limit, k.concurrency_limit, k.expires_at,
 			k.last_used_at, k.revoked_at, k.created_at, k.updated_at,
-			u.status, t.status, u.email
+			u.status, u.external_access_keys_enabled, t.status, u.email
 		FROM access_keys k
 		JOIN users u ON u.id=k.user_id
 		JOIN tenants t ON t.id=k.tenant_id
@@ -402,7 +402,7 @@ func (s *Store) FindAccessKeyByHash(ctx context.Context, hash []byte) (*store.Ac
 		&auth.Key.ID, &auth.Key.TenantID, &auth.Key.UserID, &auth.Key.Name, &auth.Key.KeyPrefix,
 		&auth.Key.KeyHash, &auth.Key.SecretLast4, &allowed, &auth.Key.CredentialSource, &budget, &rpm, &concurrency,
 		&auth.Key.ExpiresAt, &auth.Key.LastUsedAt, &auth.Key.RevokedAt, &auth.Key.CreatedAt, &auth.Key.UpdatedAt,
-		&auth.UserStatus, &auth.TenantStatus, &auth.UserEmail,
+		&auth.UserStatus, &auth.ExternalAccessKeysEnabled, &auth.TenantStatus, &auth.UserEmail,
 	)
 	if err != nil {
 		return nil, mapErr(err)

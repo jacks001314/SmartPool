@@ -83,18 +83,20 @@ type modelDTO struct {
 	OutputPriceMicros      int64    `json:"outputPriceMicros"`
 	CachedInputPriceMicros int64    `json:"cachedInputPriceMicros"`
 	PricingConfigured      bool     `json:"pricingConfigured"`
+	Sources                []string `json:"sources,omitempty"`
 }
 
 type userDTO struct {
-	ID              string                  `json:"id"`
-	Email           string                  `json:"email"`
-	DisplayName     string                  `json:"displayName"`
-	Status          string                  `json:"status"`
-	IsPlatformAdmin bool                    `json:"isPlatformAdmin"`
-	EmailVerifiedAt *time.Time              `json:"emailVerifiedAt,omitempty"`
-	LastLoginAt     *time.Time              `json:"lastLoginAt,omitempty"`
-	CreatedAt       time.Time               `json:"createdAt"`
-	Usage           *store.UserUsageSummary `json:"usage,omitempty"`
+	ID                        string                  `json:"id"`
+	Email                     string                  `json:"email"`
+	DisplayName               string                  `json:"displayName"`
+	Status                    string                  `json:"status"`
+	IsPlatformAdmin           bool                    `json:"isPlatformAdmin"`
+	ExternalAccessKeysEnabled bool                    `json:"externalAccessKeysEnabled"`
+	EmailVerifiedAt           *time.Time              `json:"emailVerifiedAt,omitempty"`
+	LastLoginAt               *time.Time              `json:"lastLoginAt,omitempty"`
+	CreatedAt                 time.Time               `json:"createdAt"`
+	Usage                     *store.UserUsageSummary `json:"usage,omitempty"`
 }
 
 type sessionDTO struct {
@@ -298,7 +300,7 @@ func modelView(route store.ModelRoute) modelDTO {
 
 func userView(user store.User) userDTO {
 	return userDTO{ID: user.ID, Email: user.Email, DisplayName: user.DisplayName, Status: user.Status,
-		IsPlatformAdmin: user.IsPlatformAdmin, EmailVerifiedAt: user.EmailVerifiedAt,
+		IsPlatformAdmin: user.IsPlatformAdmin, ExternalAccessKeysEnabled: user.ExternalAccessKeysEnabled, EmailVerifiedAt: user.EmailVerifiedAt,
 		LastLoginAt: user.LastLoginAt, CreatedAt: user.CreatedAt}
 }
 

@@ -44,6 +44,33 @@ func (s *Server) handleAdminRestoreUser(w http.ResponseWriter, r *http.Request) 
 	s.setUserStatus(w, r, store.UserActive, "admin.user_restored", "User restored.")
 }
 
+func (s *Server) handleAdminSetExternalAccessKeys(w http.ResponseWriter, r *http.Request) {
+	rc, _ := s.requestContext(r)
+	var input struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := readJSON(r, &input); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	userID := r.PathValue("id")
+	if err := s.store.SetUserExternalAccessKeys(r.Context(), userID, input.Enabled, s.now()); err != nil {
+		writeError(w, r, apperr.ErrNotFound)
+		return
+	}
+	action := "admin.external_access_keys_disabled"
+	summary := "External access keys disabled."
+	if input.Enabled {
+		action = "admin.external_access_keys_enabled"
+		summary = "External access keys enabled."
+	}
+	_ = s.store.CreateAuditLog(r.Context(), &store.AuditLog{
+		ID: ids.New("aud_"), ActorUserID: rc.Session.User.ID, Action: action, TargetType: "user",
+		TargetID: userID, Summary: summary, RequestID: requestIDFrom(r.Context()), CreatedAt: s.now(),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"message": summary})
+}
+
 func (s *Server) setUserStatus(w http.ResponseWriter, r *http.Request, status, action, summary string) {
 	rc, _ := s.requestContext(r)
 	userID := r.PathValue("id")

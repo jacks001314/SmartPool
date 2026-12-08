@@ -219,6 +219,11 @@ func (e *testEnv) registerAndLogin(t *testing.T, email string) {
 		t.Fatalf("verify status=%d body=%v", status, body)
 	}
 	e.login(t, email, "Password1234")
+	if err := e.store.SetUserExternalAccessKeys(context.Background(), e.userID, true, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	// Refresh the session context so access-key endpoints observe the opt-in.
+	e.login(t, email, "Password1234")
 }
 
 func (e *testEnv) login(t *testing.T, email, password string) {
@@ -716,7 +721,23 @@ func TestAdminCanSuspendUserAndSessionsAreRevoked(t *testing.T) {
 	ensureTestAdmin(t, env.store, env.cfg)
 	admin := &testEnv{console: env.console, gateway: env.gateway, store: env.store, engine: env.engine, cfg: env.cfg, client: &http.Client{Jar: mustJar(t)}}
 	admin.login(t, env.cfg.AdminEmail, env.cfg.AdminPassword)
-	status, body, _ := admin.requestJSON(t, http.MethodPost, env.console.URL+"/api/v1/admin/users/"+env.userID+"/suspend", nil, map[string]string{"Origin": env.cfg.ConsoleOrigin, "X-CSRF-Token": admin.csrf})
+	status, body, _ := admin.requestJSON(t, http.MethodPatch, env.console.URL+"/api/v1/admin/users/"+env.userID+"/external-access-keys", map[string]any{"enabled": false}, admin.mutationHeaders())
+	if status != http.StatusOK {
+		t.Fatalf("disable external access keys status=%d body=%v", status, body)
+	}
+	status, body, _, _ = env.gatewayRequest(t, map[string]any{"model": "openai/gpt-5-codex", "input": "after external key disable"}, env.secret)
+	if status != http.StatusForbidden {
+		t.Fatalf("expected disabled external key 403, got %d %v", status, body)
+	}
+	errorBody, _ := body["error"].(map[string]any)
+	if errorBody["code"] != "external_access_keys_disabled" {
+		t.Fatalf("unexpected disabled external key response %v", body)
+	}
+	status, body, _ = admin.requestJSON(t, http.MethodPatch, env.console.URL+"/api/v1/admin/users/"+env.userID+"/external-access-keys", map[string]any{"enabled": true}, admin.mutationHeaders())
+	if status != http.StatusOK {
+		t.Fatalf("enable external access keys status=%d body=%v", status, body)
+	}
+	status, body, _ = admin.requestJSON(t, http.MethodPost, env.console.URL+"/api/v1/admin/users/"+env.userID+"/suspend", nil, map[string]string{"Origin": env.cfg.ConsoleOrigin, "X-CSRF-Token": admin.csrf})
 	if status != http.StatusOK {
 		t.Fatalf("suspend status=%d body=%v", status, body)
 	}

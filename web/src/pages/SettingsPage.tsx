@@ -320,11 +320,11 @@ export function SettingsPage({
             <Card className="settings-card">
               <div className="settings-card-heading">
                 <div>
-                  <h2>自有上游</h2>
+                  <h2>自由上游</h2>
                   <p>使用个人 API Key、企业配额或自建兼容接口。</p>
                 </div>
                 <Button variant="secondary" icon={Plugs} onClick={onOpenConnections}>
-                  管理自有上游
+                  管理自由上游
                 </Button>
               </div>
             </Card>

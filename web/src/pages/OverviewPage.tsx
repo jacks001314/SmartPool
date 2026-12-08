@@ -31,6 +31,7 @@ import type { AccessKey, ModelConnection, RequestRecord } from '../types'
 export function OverviewPage({
   connections,
   accessKeys,
+  externalAccessKeysEnabled,
   navigate,
   copied,
   summary,
@@ -40,6 +41,7 @@ export function OverviewPage({
 }: {
   connections: ModelConnection[]
   accessKeys: AccessKey[]
+  externalAccessKeysEnabled: boolean
   navigate: (path: string) => void
   copied: (message: string) => void
   summary?: UsageSummary | null
@@ -67,19 +69,19 @@ export function OverviewPage({
           <span className="first-run-icon"><Plugs size={27} weight="duotone" /></span>
           <div className="first-run-copy">
             <span>开始使用</span>
-            <h2>先连接你的第一个模型</h2>
-            <p>添加 Provider 并创建访问密钥即可开始调用。</p>
+            <h2>{externalAccessKeysEnabled ? '先连接你的第一个模型' : '通过 Syntropy App 使用模型'}</h2>
+            <p>{externalAccessKeysEnabled ? '添加 Provider 并创建访问密钥即可开始调用。' : '平台默认不签发可复制的外部密钥，请在 Syntropy App 中登录并连接当前账号。'}</p>
           </div>
-          <Button variant="primary" onClick={() => navigate('/app/onboarding')} iconRight={ArrowRight}>
-            开始接入
+          <Button variant="primary" onClick={() => navigate(externalAccessKeysEnabled ? '/app/onboarding' : '/app/models')} iconRight={ArrowRight}>
+            {externalAccessKeysEnabled ? '开始接入' : '查看可用模型'}
           </Button>
-          <div className="first-run-steps">
+          {externalAccessKeysEnabled && <div className="first-run-steps">
             <div><span>1</span><strong>连接 Provider</strong><small>加密保存自己的 Key</small></div>
             <CaretRight size={17} />
             <div><span>2</span><strong>选择模型</strong><small>设置默认模型</small></div>
             <CaretRight size={17} />
             <div><span>3</span><strong>签发访问密钥</strong><small>复制到你的 Agent</small></div>
-          </div>
+          </div>}
         </Card>
       </div>
     )
@@ -118,21 +120,21 @@ export function OverviewPage({
                 <CheckCircle size={15} weight="fill" aria-hidden="true" /> {(summary?.requests ?? 0) > 0 ? "首个请求已完成" : "等待首个请求"}
               </span>
             </div>
-            <p>Codex、SDK 与其他 Agent 只需替换 Base URL 和访问密钥。</p>
-            <div className="endpoint-row">
+            <p>{externalAccessKeysEnabled ? 'Codex、SDK 与其他 Agent 只需替换 Base URL 和访问密钥。' : '当前账号默认仅允许 Syntropy App 托管连接，外部访问密钥未开放。'}</p>
+            {externalAccessKeysEnabled && <div className="endpoint-row">
               <div className="endpoint-value">
                 <span className="mono">{BASE_URL}</span>
                 <CopyButton value={BASE_URL} compact onCopied={copied} />
               </div>
               <CopyButton value={codexConfig} label="复制 Codex 配置" onCopied={copied} />
-            </div>
+            </div>}
           </div>
         </div>
         <div className="quickstart-side">
-          <div>
+          {externalAccessKeysEnabled && <div>
             <span>连接</span>
             <strong>{healthyConnections}<small> / {connections.length} 正常</small></strong>
-          </div>
+          </div>}
           <div>
             <span>访问密钥</span>
             <strong>{accessKeys.length}<small> 把</small></strong>

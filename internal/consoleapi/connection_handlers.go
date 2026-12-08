@@ -3,6 +3,7 @@ package consoleapi
 import (
 	"context"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -202,14 +203,41 @@ func (s *Server) handleConnectionModels(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleListModels(w http.ResponseWriter, r *http.Request) {
 	rc, _ := s.requestContext(r)
-	routes, err := modelcatalog.AvailableRoutes(r.Context(), s.store, rc.Session.Tenant.ID, store.CredentialSourceOwned)
+	ownedRoutes, err := modelcatalog.AvailableRoutes(r.Context(), s.store, rc.Session.Tenant.ID, store.CredentialSourceOwned)
 	if err != nil {
 		writeError(w, r, apperr.ErrInternal)
 		return
 	}
-	data := make([]modelDTO, 0, len(routes))
-	for _, route := range routes {
-		data = append(data, modelView(route))
+	platformRoutes, err := modelcatalog.AvailableRoutes(r.Context(), s.store, "", store.CredentialSourcePlatform)
+	if err != nil {
+		writeError(w, r, apperr.ErrInternal)
+		return
+	}
+	type availableModel struct {
+		route   store.ModelRoute
+		sources []string
+	}
+	models := make(map[string]availableModel, len(ownedRoutes)+len(platformRoutes))
+	for _, route := range platformRoutes {
+		models[route.PublicModelID] = availableModel{route: route, sources: []string{"platform"}}
+	}
+	for _, route := range ownedRoutes {
+		item := models[route.PublicModelID]
+		item.route = route
+		item.sources = append(item.sources, "personal")
+		models[route.PublicModelID] = item
+	}
+	ids := make([]string, 0, len(models))
+	for id := range models {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	data := make([]modelDTO, 0, len(ids))
+	for _, id := range ids {
+		item := models[id]
+		view := modelView(item.route)
+		view.Sources = item.sources
+		data = append(data, view)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": data})
 }

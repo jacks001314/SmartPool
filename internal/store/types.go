@@ -44,16 +44,17 @@ const (
 )
 
 type User struct {
-	ID              string     `json:"id"`
-	Email           string     `json:"email"`
-	DisplayName     string     `json:"display_name"`
-	PasswordHash    string     `json:"-"`
-	EmailVerifiedAt *time.Time `json:"email_verified_at,omitempty"`
-	Status          string     `json:"status"`
-	IsPlatformAdmin bool       `json:"is_platform_admin"`
-	LastLoginAt     *time.Time `json:"last_login_at,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	ID                        string     `json:"id"`
+	Email                     string     `json:"email"`
+	DisplayName               string     `json:"display_name"`
+	PasswordHash              string     `json:"-"`
+	EmailVerifiedAt           *time.Time `json:"email_verified_at,omitempty"`
+	Status                    string     `json:"status"`
+	IsPlatformAdmin           bool       `json:"is_platform_admin"`
+	ExternalAccessKeysEnabled bool       `json:"external_access_keys_enabled"`
+	LastLoginAt               *time.Time `json:"last_login_at,omitempty"`
+	CreatedAt                 time.Time  `json:"created_at"`
+	UpdatedAt                 time.Time  `json:"updated_at"`
 }
 
 type ExternalIdentity struct {
@@ -174,10 +175,11 @@ type AccessKeyUpdate struct {
 }
 
 type AccessKeyAuth struct {
-	Key          AccessKey `json:"key"`
-	UserStatus   string    `json:"user_status"`
-	TenantStatus string    `json:"tenant_status"`
-	UserEmail    string    `json:"user_email"`
+	Key                       AccessKey `json:"key"`
+	UserStatus                string    `json:"user_status"`
+	ExternalAccessKeysEnabled bool      `json:"external_access_keys_enabled"`
+	TenantStatus              string    `json:"tenant_status"`
+	UserEmail                 string    `json:"user_email"`
 }
 
 type DeviceAuthorization struct {
@@ -447,6 +449,7 @@ type Store interface {
 	UpdateUserProfile(context.Context, string, string, time.Time) error
 	UpdateUserPassword(context.Context, string, string, time.Time) error
 	SetUserStatus(context.Context, string, string, time.Time) error
+	SetUserExternalAccessKeys(context.Context, string, bool, time.Time) error
 	ListUsers(context.Context, string, int) ([]User, error)
 	CreateOneTimeToken(context.Context, *OneTimeToken) error
 	ConsumeOneTimeToken(context.Context, []byte, string, time.Time) (string, error)
