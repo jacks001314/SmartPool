@@ -12,7 +12,7 @@ import (
 // connection can serve. Discovered upstream models without a curated route are
 // exposed as provider/model routes with unknown metadata and zero pricing.
 func AvailableRoutes(ctx context.Context, st store.Store, tenantID, credentialSource string) ([]store.ModelRoute, error) {
-	routes, err := st.ListModelRoutes(ctx, false)
+	allRoutes, err := st.ListModelRoutes(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -42,14 +42,17 @@ func AvailableRoutes(ctx context.Context, st store.Store, tenantID, credentialSo
 		}
 	}
 
-	globalRoutes := make(map[string]store.ModelRoute, len(routes))
-	for _, route := range routes {
+	globalRoutes := make(map[string]store.ModelRoute, len(allRoutes))
+	for _, route := range allRoutes {
 		globalRoutes[route.PublicModelID] = route
 	}
 
-	result := make([]store.ModelRoute, 0, len(routes))
-	seen := make(map[string]struct{}, len(routes))
-	for _, route := range routes {
+	result := make([]store.ModelRoute, 0, len(allRoutes))
+	seen := make(map[string]struct{}, len(allRoutes))
+	for _, route := range allRoutes {
+		if !route.Enabled {
+			continue
+		}
 		for _, connection := range active {
 			if connection.Provider != route.Provider || !supports(discoveredByConnection[connection.ID], route.UpstreamModelID) {
 				continue
