@@ -92,7 +92,12 @@ func (f *fakeEngine) Responses(_ context.Context, _ providerengine.Credential, _
 func (f *fakeEngine) ResponsesStream(_ context.Context, _ providerengine.Credential, _ json.RawMessage, publicModel string) (*providerengine.Stream, error) {
 	f.mu.Lock()
 	f.streams++
+	fail := f.failNext
+	f.failNext = false
 	f.mu.Unlock()
+	if fail {
+		return nil, &providerengine.Error{Status: 502, Code: "provider_unavailable", Message: "The fake provider stream failed."}
+	}
 	events := make(chan providerengine.StreamEvent, 4)
 	go func() {
 		defer close(events)
@@ -407,6 +412,53 @@ func TestEndToEndControlPlaneAndGateway(t *testing.T) {
 	}
 }
 
+func TestGatewayFailsOverToNextActiveConnection(t *testing.T) {
+	env := newTestEnv(t)
+	env.createConnection(t)
+	env.createConnection(t)
+	env.createAccessKey(t, 60, 2, nil)
+
+	env.engine.mu.Lock()
+	env.engine.failNext = true
+	env.engine.mu.Unlock()
+	status, body, raw, _ := env.gatewayRequest(t, map[string]any{
+		"model": "openai/gpt-5-codex", "input": "fail over to the second channel", "stream": false,
+	}, env.secret)
+	if status != http.StatusOK {
+		t.Fatalf("failover response status=%d body=%s", status, raw)
+	}
+	if !strings.Contains(raw, "hello from fake") {
+		t.Fatalf("unexpected failover response body %s", raw)
+	}
+
+	env.engine.mu.Lock()
+	env.engine.failNext = true
+	env.engine.mu.Unlock()
+	status, body, raw, _ = env.gatewayRequest(t, map[string]any{
+		"model": "openai/gpt-5-codex", "input": "fail over the stream connection", "stream": true,
+	}, env.secret)
+	if status != http.StatusOK {
+		t.Fatalf("stream failover status=%d body=%s", status, raw)
+	}
+	if !strings.Contains(raw, "event: response.completed") {
+		t.Fatalf("unexpected stream failover body %s", raw)
+	}
+
+	env.engine.mu.Lock()
+	responses := env.engine.responses
+	streams := env.engine.streams
+	env.engine.mu.Unlock()
+	if responses != 2 {
+		t.Fatalf("non-stream attempts=%d, want 2", responses)
+	}
+	if streams != 2 {
+		t.Fatalf("stream attempts=%d, want 2", streams)
+	}
+	if body["object"] != nil {
+		t.Fatalf("stream response unexpectedly decoded as JSON: %v", body)
+	}
+}
+
 func TestConnectionAcceptsPublicCompatibleBaseURL(t *testing.T) {
 	env := newTestEnv(t)
 	customBaseURL := "https://relay.example.com/compatible/v1"
@@ -670,6 +722,76 @@ func TestAdminCanPriceAndToggleSlashDelimitedModel(t *testing.T) {
 	}
 }
 
+func TestAdminHealthReportsServiceLatencyAndUpstreamReadiness(t *testing.T) {
+	env := newTestEnv(t)
+	ensureTestAdmin(t, env.store, env.cfg)
+	admin := &testEnv{console: env.console, gateway: env.gateway, store: env.store, engine: env.engine, cfg: env.cfg, client: &http.Client{Jar: mustJar(t)}}
+	admin.login(t, env.cfg.AdminEmail, env.cfg.AdminPassword)
+
+	now := time.Now().UTC()
+	verifiedAt := now.Add(-30 * time.Hour)
+	connectionID := ids.New("con_")
+	if err := env.store.CreateConnection(context.Background(), &store.ProviderConnection{
+		ID: connectionID, TenantID: admin.tenantID, UserID: admin.userID,
+		Scope: store.ConnectionScopePlatform, Provider: "openai", Label: "Primary relay",
+		AuthKind: "api_key", BaseURL: "https://api.openai.com/v1", Status: store.ConnectionNeedsAttention,
+		Enabled: true, RoutingPriority: 20, RoutingWeight: 3, LastVerifiedAt: &verifiedAt,
+		LastErrorClass: "provider_auth_failed", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.ReplaceConnectionModels(context.Background(), connectionID, []string{"gpt-5-codex"}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body, raw := admin.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/health", nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("admin health status=%d body=%s", status, raw)
+	}
+	if body["status"] != "degraded" || body["checked_at"] == nil {
+		t.Fatalf("unexpected degraded health response %v", body)
+	}
+	services, _ := body["services"].([]any)
+	if len(services) != 4 {
+		t.Fatalf("expected four service probes, got %v", body["services"])
+	}
+	for _, item := range services {
+		service, _ := item.(map[string]any)
+		if service["name"] == "" || service["status"] == "" {
+			t.Fatalf("invalid service probe %v", service)
+		}
+		if _, ok := service["latency_ms"].(float64); !ok {
+			t.Fatalf("service latency missing from %v", service)
+		}
+	}
+	upstreams, _ := body["upstreams"].([]any)
+	if len(upstreams) != 1 {
+		t.Fatalf("expected one upstream, got %v", body["upstreams"])
+	}
+	upstream, _ := upstreams[0].(map[string]any)
+	if upstream["id"] != connectionID || upstream["status"] != "action-needed" ||
+		upstream["model_count"] != float64(1) || upstream["last_error_class"] != "provider_auth_failed" ||
+		upstream["routing_priority"] != float64(20) || upstream["routing_weight"] != float64(3) {
+		t.Fatalf("unexpected upstream health %v", upstream)
+	}
+
+	if err := env.store.SetConnectionStatus(context.Background(), admin.tenantID, connectionID, store.ConnectionActive, true, &now, "", now); err != nil {
+		t.Fatal(err)
+	}
+	status, body, raw = admin.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/health", nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("healthy admin health status=%d body=%s", status, raw)
+	}
+	if body["status"] != "ok" {
+		t.Fatalf("expected healthy status after recovery, got %v", body)
+	}
+	upstreams, _ = body["upstreams"].([]any)
+	upstream, _ = upstreams[0].(map[string]any)
+	if upstream["status"] != "healthy" || upstream["last_error_class"] != nil {
+		t.Fatalf("upstream did not recover: %v", upstream)
+	}
+}
+
 func TestSyntropyIssueDeliveryCanBeRetried(t *testing.T) {
 	issues := &fakeSyntropyIssueReporter{
 		issueURL: "https://github.com/Ch3nYe/Syntropy/issues/73",
@@ -861,8 +983,30 @@ func TestFeedbackLifecycleAdminLogsAndUserUsage(t *testing.T) {
 		t.Fatalf("expected one request log, got %v", body)
 	}
 	requestLog, _ := requestLogs[0].(map[string]any)
-	if requestLog["user_email"] != "owner@example.com" || requestLog["status_code"] != float64(200) {
+	if requestLog["user_email"] != "owner@example.com" || requestLog["status_code"] != float64(200) ||
+		requestLog["connection_id"] != env.connectionID {
 		t.Fatalf("unexpected request log %v", requestLog)
+	}
+
+	status, body, _ = admin.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/request-logs?range=24h&outcome=success&q=gpt-5", nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("filtered request logs status=%d body=%v", status, body)
+	}
+	requestLogs, _ = body["data"].([]any)
+	if len(requestLogs) != 1 || body["outcome"] != "success" {
+		t.Fatalf("unexpected filtered request logs %v", body)
+	}
+	status, body, _ = admin.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/request-logs?range=24h&outcome=errors", nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("error request logs status=%d body=%v", status, body)
+	}
+	requestLogs, _ = body["data"].([]any)
+	if len(requestLogs) != 0 {
+		t.Fatalf("expected no failed request logs, got %v", body)
+	}
+	status, _, _ = admin.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/request-logs?outcome=unsupported", nil, nil)
+	if status != http.StatusBadRequest {
+		t.Fatalf("invalid request log outcome status=%d", status)
 	}
 
 	status, body, _ = admin.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/users", nil, nil)

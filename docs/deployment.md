@@ -342,9 +342,73 @@ curl -N http://127.0.0.1:18088/v1/responses \
 banner 超时和 HTTP 超时，因此 `20261205-multi-v5` 没有应用到该实例。当前生产实例、域名和
 最新发布结果见下节“当前生产发布记录”。
 
-## 当前生产发布记录
+## 2026-12-08 生产发布记录
 
-验证日期：2026-12-06。当前生产入口为 `43.155.236.10`，部署目录为
+验证日期：2026-12-08。生产入口仍为 `https://console.gbw3bao.com` 与
+`https://api.gbw3bao.com/v1`，部署目录为 `/opt/syntropy-model-gateway-api`，Compose 项目为
+`syntropy-gateway-api`。
+
+### v3 构建与镜像
+
+- **发布镜像** `syntropy-model-gateway:20261208-failover-logs-v3`
+- **构建机** `kalinux_99`，用户 `jacks`，地址 `192.168.1.99`
+- **构建目录** `/home/jacks/syntropy-build-failover-logs-v3-20261208`
+- **源码归档** `.build/smartpool-failover-logs-v3-20261208.tar.gz`，SHA-256 为
+  `48e0529a393f895af1ca8813da1d48b73f3773704599d3bd0df397c85db4f5b9`
+- **构建机镜像 ID** `sha256:ca8c7b8d0d9a88257cbd9201ee143b2f43c36257d2cd1bede8f3d961ad1b6710`
+- **生产镜像 ID** `sha256:652b2f718015adfa9709409a25c2b3f09d92c9d44e9eb352e4901d81efbb4cf4`
+- **镜像创建时间** `2026-12-08T23:05:54.114074717+08:00`
+- **镜像归档** `/home/jacks/syntropy-model-gateway-20261208-failover-logs-v3.tar.gz`
+- **归档 SHA-256** `b30fd3b4d305448669491fb8e5969c4df5fcd865da87271497f07df33f74945b`
+- **回滚标签** `syntropy-model-gateway:rollback-before-failover-logs-v3-20261208T150728Z`，
+  指向最终发布前的 v2 镜像
+- **数据库备份**
+  `/opt/syntropy-model-gateway-api/backups/failover-logs-20261208T145932Z`，`postgres.dump`
+  SHA-256 为 `442bf0808c5a54b02d38ae35599a76142cc653cceb057bd8343f3198e0b9db75`
+
+同日先发布 `health-feedback-v1` 与 `failover-logs-v1/v2`，其中 v1/v2 的前端响应式问题已由 v3
+覆盖。所有中间镜像和专用回滚标签仍保留在生产机。v3 与备份前版本之间没有新增 schema 变更。
+
+### 本次生产能力
+
+- 系统状态接口补充检查时间、依赖探针延迟、平台渠道可用性、路由优先级与权重、模型数量、
+  最近验证时间和错误分类，并聚合需要关注的异常。
+- 系统状态页支持全量渠道检查与单渠道检查，已验证渠道不会被检查操作误启用；桌面和移动端
+  均展示服务延迟、运行态势和渠道健康。
+- 同一模型存在多个可用渠道时，网关按优先级分组和权重选择首选渠道。上游认证失败、模型缺失、
+  限流或 5xx 等可切换错误会自动尝试后续渠道，单次请求最多 3 个候选。客户端参数错误和已开始
+  输出的 SSE 不会重放。
+- 请求日志支持服务端时间范围、结果类型、Provider 和关键词筛选，返回最终使用的渠道 ID，
+  页面支持 15 秒实时刷新、最终渠道展示和当前结果 CSV 导出。
+- `0011_syntropy_feedback.sql` 已应用，Syntropy 反馈列表、统计、测试事件标记和 Issue 投递
+  重试页面使用生产数据正常加载。
+
+### 验收结果
+
+- 5 个容器全部 healthy：`console-api`、`model-gateway`、`nginx`、PostgreSQL、Redis。
+- `/healthz` 与 `/readyz` 返回 `200`；管理员健康接口返回 `200`，2 条平台渠道均为 healthy。
+- 批量渠道检查与单渠道检查均成功，单渠道操作后对应 `last_verified_at` 更新，待关注项降为 0。
+- 请求日志 `outcome=errors` 仅返回错误记录，`outcome=success&range=24h` 仅返回成功记录；
+  实时刷新开启后 15 秒内更新时间继续推进。
+- 桌面与 428px 移动端实测无页面级横向溢出，日志工具栏和表格堆叠布局正常。
+- 公网页面引用 `assets/index-y95MC30d.js`、`assets/index-CxhyWVv1.css`、
+  `assets/react-vendor-DRx_718J.js` 和 `assets/icon-vendor-BrRNxOs6.js`。
+
+### 自动检查
+
+```text
+gofmt                                   PASS
+go vet ./...                            PASS
+go test ./...                           PASS
+go test -race ./internal/gateway ./internal/consoleapi  PASS
+npm run build                           PASS
+git diff --check                        PASS
+OpenAPI YAML parse                      PASS
+```
+
+## 2026-12-06 生产发布记录
+
+验证日期：2026-12-06。当时生产入口为 `43.155.236.10`，部署目录为
 `/opt/syntropy-model-gateway-api`，Compose 项目为 `syntropy-gateway-api`。生产入口使用
 `https://console.gbw3bao.com` 和 `https://api.gbw3bao.com/v1`。
 
@@ -395,10 +459,10 @@ banner 超时和 HTTP 超时，因此 `20261205-multi-v5` 没有应用到该实�
 - 用户通过 `/v1/models` 获取公开模型 ID，公开 ID 保留 Provider 命名空间，例如
   `openai/gpt-5.6-sol`、`deepseek/deepseek-chat`。
 - 裸模型 ID 命中多个 Provider 路由时返回 `400 model_ambiguous`，要求客户端显式选择 Provider。
-- 同一公开模型绑定多条平台渠道时，选择最高优先级分组，再按组内权重随机分流。
+- 同一公开模型绑定多条平台渠道时，首选最高优先级分组，再按组内权重随机分流。
 - 优先级范围为 `0..1000`，权重范围为 `1..100`。管理员可在渠道路由弹窗中调整并写入审计。
-- 当前首版模型池覆盖同一 Provider、同一上游模型的多条平台渠道。跨 Provider 别名合并、
-  自动重试、失败 failover 和自动禁用渠道尚未实现。
+- 认证失败、模型缺失、限流或 5xx 等可切换错误会自动尝试下一渠道，单次请求最多 3 个候选；
+  客户端参数错误与已开始输出的 SSE 不重放。跨 Provider 别名合并和自动禁用渠道尚未实现。
 
 生产管理页当前显示 1 条平台渠道和 96 个平台模型。渠道状态为 P0、W1，Provider 为
 `openai`，Base URL 为 `https://hapi.zgci.info/v1`。上游 Key 只保存在服务端加密凭据库。

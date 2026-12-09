@@ -231,13 +231,18 @@ func (s *Server) handleAdminUpdateModel(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
+	checkedAt := time.Now().UTC()
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	stats, _ := s.store.AdminStats(ctx, s.now().Add(-24*time.Hour))
+	dbStartedAt := time.Now()
 	dbStatus := "operational"
 	if err := s.store.Ping(ctx); err != nil {
 		dbStatus = "unavailable"
 	}
+	dbLatencyMS := time.Since(dbStartedAt).Milliseconds()
+
+	redisStartedAt := time.Now()
 	redisStatus := "operational"
 	if s.redisPing != nil {
 		if err := s.redisPing(ctx); err != nil {
@@ -246,22 +251,59 @@ func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
 	} else {
 		redisStatus = "not_configured"
 	}
+	redisLatencyMS := time.Since(redisStartedAt).Milliseconds()
+
+	providerStartedAt := time.Now()
 	providerStatus := "operational"
 	if err := s.gateway.CheckProviderReady(ctx); err != nil {
 		providerStatus = "unavailable"
 	}
+	providerLatencyMS := time.Since(providerStartedAt).Milliseconds()
+
+	registryStatus := "operational"
+	connections, connectionsErr := s.connections.ListPlatform(r.Context())
+	models, modelsErr := s.store.ListPlatformConnectionModels(r.Context())
+	routes, routesErr := s.store.ListModelRoutes(r.Context(), true)
+	if connectionsErr != nil || modelsErr != nil || routesErr != nil {
+		registryStatus = "unavailable"
+	}
+	upstreams := make([]upstreamHealthDTO, 0, len(connections))
+	if registryStatus == "operational" {
+		for _, connection := range connections {
+			view := connectionView(connection, routes, models, nil, checkedAt)
+			upstreams = append(upstreams, upstreamHealthDTO{
+				ID: connection.ID, Provider: connection.Provider, Name: connection.Label,
+				Status: connectionStatus(connection, checkedAt), Enabled: connection.Enabled,
+				RoutingPriority: connection.RoutingPriority, RoutingWeight: connection.RoutingWeight,
+				ModelCount: len(view.EnabledModels), LastVerifiedAt: connection.LastVerifiedAt,
+				LastErrorClass: connection.LastErrorClass,
+			})
+		}
+	}
+
 	status := "ok"
-	if dbStatus != "operational" || redisStatus == "unavailable" || providerStatus != "operational" {
+	healthyUpstreams := 0
+	for _, upstream := range upstreams {
+		if upstream.Enabled && upstream.Status == "healthy" {
+			healthyUpstreams++
+		}
+	}
+	upstreamsUnavailable := len(upstreams) > 0 && healthyUpstreams == 0
+	if dbStatus != "operational" || redisStatus == "unavailable" || providerStatus != "operational" ||
+		registryStatus != "operational" || upstreamsUnavailable {
 		status = "degraded"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status": status,
-		"services": []map[string]any{
-			{"name": "PostgreSQL", "status": dbStatus},
-			{"name": "Redis", "status": redisStatus},
-			{"name": "Bifrost Core", "status": providerStatus},
+		"status":     status,
+		"checked_at": checkedAt,
+		"services": []serviceHealthDTO{
+			{Name: "PostgreSQL", Status: dbStatus, LatencyMS: dbLatencyMS},
+			{Name: "Redis", Status: redisStatus, LatencyMS: redisLatencyMS},
+			{Name: "Bifrost Core", Status: providerStatus, LatencyMS: providerLatencyMS},
+			{Name: "平台渠道注册表", Status: registryStatus, LatencyMS: 0},
 		},
-		"stats": stats,
+		"upstreams": upstreams,
+		"stats":     stats,
 	})
 }
 
@@ -289,13 +331,34 @@ func (s *Server) handleAdminUsage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminRequestLogs(w http.ResponseWriter, r *http.Request) {
+	from, to, err := parseRange(r, 30*24*time.Hour)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	outcome := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("outcome")))
+	switch outcome {
+	case "", "all", "success", "errors", "rate_limited", "canceled":
+	default:
+		writeError(w, r, apperr.WithParam(400, "invalid_outcome", "Use all, success, errors, rate_limited or canceled.", "outcome"))
+		return
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	logs, err := s.store.ListAdminRequestLogs(r.Context(), limit)
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	logs, err := s.store.ListAdminRequestLogs(r.Context(), store.AdminRequestLogFilter{
+		Query: strings.TrimSpace(r.URL.Query().Get("q")), Outcome: outcome,
+		Provider: strings.TrimSpace(r.URL.Query().Get("provider")),
+		From:     &from, To: &to, Limit: limit,
+	})
 	if err != nil {
 		writeError(w, r, apperr.ErrInternal)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": logs})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": logs, "from": from, "to": to, "outcome": outcome, "limit": limit,
+	})
 }
 
 func (s *Server) handleAdminAudit(w http.ResponseWriter, r *http.Request) {

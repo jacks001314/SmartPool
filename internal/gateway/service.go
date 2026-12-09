@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,13 @@ type StreamResult struct {
 	Events    <-chan providerengine.StreamEvent
 	Close     func(error, int64)
 }
+
+type upstreamCandidate struct {
+	connection store.ProviderConnection
+	apiKey     string
+}
+
+const maxConnectionAttempts = 3
 
 func New(st store.Store, engine providerengine.Engine, limiter quota.Limiter, creds *credentials.Service, hmacSecret []byte) *Service {
 	return &Service{
@@ -116,13 +124,32 @@ func (s *Service) ListModels(ctx context.Context, principal *Principal) ([]store
 	return result, nil
 }
 
+// RecordSyntropyFeedback persists one normalized runtime event emitted by a
+// Syntropy Master. The authenticated access key supplies the owning tenant and
+// user so callers cannot forge another account's identity.
+func (s *Service) RecordSyntropyFeedback(ctx context.Context, principal *Principal, feedback store.SyntropyFeedback) (bool, error) {
+	if principal == nil {
+		return false, apperr.ErrInternal
+	}
+	feedback.TenantID = principal.TenantID
+	feedback.UserID = principal.UserID
+	feedback.AccessKeyID = principal.AccessKey.ID
+	feedback.AccessKeyName = principal.KeyName
+	feedback.ReceivedAt = s.now()
+	stored, err := s.store.CreateSyntropyFeedback(ctx, &feedback)
+	if err != nil {
+		return false, fmt.Errorf("create Syntropy feedback: %w", err)
+	}
+	return stored, nil
+}
+
 func (s *Service) Responses(ctx context.Context, principal *Principal, body json.RawMessage) (*ResponseResult, error) {
 	requestID := ids.New("req_")
-	parsed, route, connection, key, err := s.authorize(ctx, principal, body)
+	parsed, route, candidates, err := s.authorize(ctx, principal, body)
 	if err != nil {
 		return nil, err
 	}
-	event := s.newEvent(principal, route, connection, requestID)
+	event := s.newEvent(principal, route, &candidates[0].connection, requestID)
 	if err := s.store.CreateRequestEvent(ctx, event); err != nil {
 		return nil, apperr.ErrInternal
 	}
@@ -142,17 +169,36 @@ func (s *Service) Responses(ctx context.Context, principal *Principal, body json
 		s.finishEvent(event, status, errorCode(err), providerengine.Usage{}, 0, event.StartedAt, time.Now().UTC())
 		return nil, mapped
 	}
+
 	started := time.Now()
-	result, err := s.engine.Responses(ctx, providerengine.Credential{
-		TenantID: principal.TenantID, ConnectionID: connection.ID, Provider: connection.Provider,
-		BaseURL: connection.BaseURL, Model: route.UpstreamModelID, APIKey: key, RequestID: requestID,
-	}, body, route.PublicModelID)
+	var result *providerengine.Result
+	var lastErr error
+	for index, candidate := range candidates {
+		event.ConnectionID = candidate.connection.ID
+		result, lastErr = s.engine.Responses(
+			ctx,
+			providerCredential(principal.TenantID, route, candidate, requestID),
+			body,
+			route.PublicModelID,
+		)
+		if lastErr == nil {
+			break
+		}
+		if !shouldRetryWithNextConnection(ctx, lastErr, index+1, len(candidates)) {
+			break
+		}
+	}
 	completed := time.Now().UTC()
-	if err != nil {
-		mapped := mapEngineError(err)
-		s.finishEvent(event, mapped.Status, errorCode(err), providerengine.Usage{}, 0, started, completed)
+	if lastErr != nil {
+		mapped := mapEngineError(lastErr)
+		s.finishEvent(event, mapped.Status, errorCode(lastErr), providerengine.Usage{}, 0, started, completed)
 		s.release(lease, 0)
 		return nil, mapped
+	}
+	if result == nil {
+		s.finishEvent(event, 500, "internal_error", providerengine.Usage{}, 0, started, completed)
+		s.release(lease, 0)
+		return nil, apperr.ErrInternal
 	}
 	usage := result.Usage
 	if usage.InputTokens == 0 && usage.OutputTokens == 0 {
@@ -167,11 +213,11 @@ func (s *Service) Responses(ctx context.Context, principal *Principal, body json
 
 func (s *Service) ResponsesStream(ctx context.Context, principal *Principal, body json.RawMessage) (*StreamResult, error) {
 	requestID := ids.New("req_")
-	parsed, route, connection, key, err := s.authorize(ctx, principal, body)
+	parsed, route, candidates, err := s.authorize(ctx, principal, body)
 	if err != nil {
 		return nil, err
 	}
-	event := s.newEvent(principal, route, connection, requestID)
+	event := s.newEvent(principal, route, &candidates[0].connection, requestID)
 	if err := s.store.CreateRequestEvent(ctx, event); err != nil {
 		return nil, apperr.ErrInternal
 	}
@@ -191,16 +237,35 @@ func (s *Service) ResponsesStream(ctx context.Context, principal *Principal, bod
 		s.finishEvent(event, status, errorCode(err), providerengine.Usage{}, 0, event.StartedAt, time.Now().UTC())
 		return nil, mapped
 	}
+
 	started := time.Now()
-	stream, err := s.engine.ResponsesStream(ctx, providerengine.Credential{
-		TenantID: principal.TenantID, ConnectionID: connection.ID, Provider: connection.Provider,
-		BaseURL: connection.BaseURL, Model: route.UpstreamModelID, APIKey: key, RequestID: requestID,
-	}, body, route.PublicModelID)
-	if err != nil {
-		mapped := mapEngineError(err)
-		s.finishEvent(event, mapped.Status, errorCode(err), providerengine.Usage{}, 0, started, completedNow(started))
+	var stream *providerengine.Stream
+	var lastErr error
+	for index, candidate := range candidates {
+		event.ConnectionID = candidate.connection.ID
+		stream, lastErr = s.engine.ResponsesStream(
+			ctx,
+			providerCredential(principal.TenantID, route, candidate, requestID),
+			body,
+			route.PublicModelID,
+		)
+		if lastErr == nil {
+			break
+		}
+		if !shouldRetryWithNextConnection(ctx, lastErr, index+1, len(candidates)) {
+			break
+		}
+	}
+	if lastErr != nil {
+		mapped := mapEngineError(lastErr)
+		s.finishEvent(event, mapped.Status, errorCode(lastErr), providerengine.Usage{}, 0, started, completedNow(started))
 		s.release(lease, 0)
 		return nil, mapped
+	}
+	if stream == nil {
+		s.finishEvent(event, 500, "internal_error", providerengine.Usage{}, 0, started, completedNow(started))
+		s.release(lease, 0)
+		return nil, apperr.ErrInternal
 	}
 	var once sync.Once
 	closeStream := func(finalErr error, outputBytes int64) {
@@ -242,14 +307,14 @@ func (s *Service) ResponsesStream(ctx context.Context, principal *Principal, bod
 	return &StreamResult{RequestID: requestID, Events: stream.Events, Close: closeStream}, nil
 }
 
-func (s *Service) authorize(ctx context.Context, principal *Principal, body json.RawMessage) (*incomingRequest, *store.ModelRoute, *store.ProviderConnection, string, error) {
+func (s *Service) authorize(ctx context.Context, principal *Principal, body json.RawMessage) (*incomingRequest, *store.ModelRoute, []upstreamCandidate, error) {
 	parsed, err := parseIncoming(body)
 	if err != nil {
-		return nil, nil, nil, "", err
+		return nil, nil, nil, err
 	}
 	route, err := s.resolveModel(ctx, principal, parsed.Model)
 	if err != nil {
-		return nil, nil, nil, "", err
+		return nil, nil, nil, err
 	}
 	tenantID := principal.TenantID
 	if principal.AccessKey.CredentialSource == store.CredentialSourcePlatform {
@@ -257,17 +322,48 @@ func (s *Service) authorize(ctx context.Context, principal *Principal, body json
 	}
 	connections, err := s.store.ListActiveConnectionsForModel(ctx, tenantID, route.Provider, route.UpstreamModelID)
 	if err != nil {
-		return nil, nil, nil, "", apperr.ErrInternal
+		return nil, nil, nil, apperr.ErrInternal
 	}
-	connection := selectPooledConnection(connections)
-	if connection == nil {
-		return nil, nil, nil, "", apperr.New(409, "connection_required", "Connect a provider for this model before sending requests.")
+	if len(connections) == 0 {
+		return nil, nil, nil, apperr.New(409, "connection_required", "Connect a provider for this model before sending requests.")
 	}
-	key, err := s.credentials.Decrypt(*connection)
-	if err != nil {
-		return nil, nil, nil, "", apperr.New(409, "connection_disabled", "The provider credential is unavailable.")
+	ranked := rankPooledConnections(connections)
+	candidates := make([]upstreamCandidate, 0, min(len(ranked), maxConnectionAttempts))
+	for _, connection := range ranked {
+		key, decryptErr := s.credentials.Decrypt(connection)
+		if decryptErr != nil {
+			continue
+		}
+		candidates = append(candidates, upstreamCandidate{connection: connection, apiKey: key})
+		if len(candidates) >= maxConnectionAttempts {
+			break
+		}
 	}
-	return parsed, route, connection, key, nil
+	if len(candidates) == 0 {
+		return nil, nil, nil, apperr.New(409, "connection_disabled", "The provider credential is unavailable.")
+	}
+	return parsed, route, candidates, nil
+}
+
+func providerCredential(tenantID string, route *store.ModelRoute, candidate upstreamCandidate, requestID string) providerengine.Credential {
+	return providerengine.Credential{
+		TenantID: tenantID, ConnectionID: candidate.connection.ID, Provider: candidate.connection.Provider,
+		BaseURL: candidate.connection.BaseURL, Model: route.UpstreamModelID, APIKey: candidate.apiKey, RequestID: requestID,
+	}
+}
+
+func shouldRetryWithNextConnection(ctx context.Context, err error, attemptsMade, candidateCount int) bool {
+	if err == nil || attemptsMade >= candidateCount || ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errClientClosed) {
+		return false
+	}
+	mapped := providerengine.As(err)
+	if mapped == nil {
+		return false
+	}
+	return mapped.Retryable || mapped.Status == 404 || mapped.Status == 408 || mapped.Status == 424 || mapped.Status >= 500
 }
 
 func (s *Service) resolveModel(ctx context.Context, principal *Principal, rawModel string) (*store.ModelRoute, error) {
@@ -350,54 +446,55 @@ func modelAllowed(allowed []string, route store.ModelRoute) bool {
 }
 
 func selectPooledConnection(connections []store.ProviderConnection) *store.ProviderConnection {
-	if len(connections) == 0 {
+	ranked := rankPooledConnections(connections)
+	if len(ranked) == 0 {
 		return nil
 	}
-	topPriority := connections[0].RoutingPriority
-	for _, connection := range connections[1:] {
-		if connection.RoutingPriority > topPriority {
-			topPriority = connection.RoutingPriority
-		}
-	}
-	totalWeight := 0
-	var lastCandidate *store.ProviderConnection
-	for index := range connections {
-		connection := &connections[index]
-		if connection.RoutingPriority != topPriority {
-			continue
-		}
-		weight := connection.RoutingWeight
-		if weight < 1 {
-			weight = 1
-		}
-		totalWeight += weight
-		lastCandidate = connection
-	}
-	if lastCandidate == nil {
-		return nil
-	}
-	if totalWeight == 1 {
-		selected := *lastCandidate
-		return &selected
-	}
-	remaining := rand.Intn(totalWeight)
-	for index := range connections {
-		connection := &connections[index]
-		if connection.RoutingPriority != topPriority {
-			continue
-		}
-		weight := connection.RoutingWeight
-		if weight < 1 {
-			weight = 1
-		}
-		if remaining < weight {
-			selected := *connection
-			return &selected
-		}
-		remaining -= weight
-	}
-	selected := *lastCandidate
+	selected := ranked[0]
 	return &selected
+}
+
+func rankPooledConnections(connections []store.ProviderConnection) []store.ProviderConnection {
+	byPriority := make(map[int][]store.ProviderConnection)
+	priorities := make([]int, 0)
+	for _, connection := range connections {
+		if _, exists := byPriority[connection.RoutingPriority]; !exists {
+			priorities = append(priorities, connection.RoutingPriority)
+		}
+		byPriority[connection.RoutingPriority] = append(byPriority[connection.RoutingPriority], connection)
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(priorities)))
+
+	ranked := make([]store.ProviderConnection, 0, len(connections))
+	for _, priority := range priorities {
+		group := byPriority[priority]
+		for len(group) > 0 {
+			totalWeight := 0
+			for _, connection := range group {
+				totalWeight += connectionWeight(connection)
+			}
+			remaining := rand.Intn(totalWeight)
+			selected := 0
+			for index, connection := range group {
+				weight := connectionWeight(connection)
+				if remaining < weight {
+					selected = index
+					break
+				}
+				remaining -= weight
+			}
+			ranked = append(ranked, group[selected])
+			group = append(group[:selected], group[selected+1:]...)
+		}
+	}
+	return ranked
+}
+
+func connectionWeight(connection store.ProviderConnection) int {
+	if connection.RoutingWeight < 1 {
+		return 1
+	}
+	return connection.RoutingWeight
 }
 func (s *Service) newEvent(principal *Principal, route *store.ModelRoute, connection *store.ProviderConnection, requestID string) *store.RequestEvent {
 	return &store.RequestEvent{

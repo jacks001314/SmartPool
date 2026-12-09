@@ -195,6 +195,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/admin/feedback", s.admin(s.handleAdminFeedback))
 	mux.HandleFunc("POST /api/v1/admin/feedback/{id}/status", s.admin(s.handleAdminFeedbackStatus))
 	mux.HandleFunc("POST /api/v1/admin/feedback/{id}/retry", s.admin(s.handleAdminFeedbackRetry))
+	mux.HandleFunc("GET /api/v1/admin/syntropy-feedback", s.admin(s.handleAdminSyntropyFeedback))
 	mux.HandleFunc("GET /api/v1/admin/usage", s.admin(s.handleAdminUsage))
 	mux.HandleFunc("GET /api/v1/admin/request-logs", s.admin(s.handleAdminRequestLogs))
 	mux.HandleFunc("GET /api/v1/admin/audit", s.admin(s.handleAdminAudit))

@@ -32,6 +32,7 @@ type Store struct {
 	grantByRefresh       map[string]string
 	audits               []store.AuditLog
 	feedback             map[string]store.Feedback
+	syntropyFeedback     map[string]store.SyntropyFeedback
 }
 
 func New() *Store {
@@ -54,6 +55,7 @@ func New() *Store {
 		desktopGrants:        map[string]store.DesktopGrant{},
 		grantByRefresh:       map[string]string{},
 		feedback:             map[string]store.Feedback{},
+		syntropyFeedback:     map[string]store.SyntropyFeedback{},
 	}
 }
 

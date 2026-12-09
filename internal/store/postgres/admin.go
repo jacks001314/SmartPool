@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/syntropy/model-gateway/internal/store"
@@ -117,19 +119,61 @@ func (s *Store) AdminUserUsage(ctx context.Context, since time.Time) (map[string
 	return result, rows.Err()
 }
 
-func (s *Store) ListAdminRequestLogs(ctx context.Context, limit int) ([]store.AdminRequestLog, error) {
+func (s *Store) ListAdminRequestLogs(ctx context.Context, filter store.AdminRequestLogFilter) ([]store.AdminRequestLog, error) {
+	limit := filter.Limit
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	rows, err := s.pool.Query(ctx, `SELECT re.request_id, re.tenant_id, COALESCE(t.name,''),
-		re.user_id, COALESCE(u.email,''), COALESCE(re.access_key_name,''), re.provider,
+	args := make([]any, 0, 7)
+	placeholder := func(value any) string {
+		args = append(args, value)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	where := []string{"TRUE"}
+	if filter.From != nil {
+		where = append(where, "re.started_at >= "+placeholder(*filter.From))
+	}
+	if filter.To != nil {
+		where = append(where, "re.started_at < "+placeholder(*filter.To))
+	}
+	if filter.Provider != "" {
+		where = append(where, "re.provider = "+placeholder(filter.Provider))
+	}
+	switch filter.Outcome {
+	case "", "all":
+	case "success":
+		where = append(where, "re.status_code >= 200 AND re.status_code < 300")
+	case "errors":
+		where = append(where, "(re.status_code < 200 OR re.status_code >= 300)")
+	case "rate_limited":
+		where = append(where, "re.status_code = 429")
+	case "canceled":
+		where = append(where, "re.status_code = 499")
+	default:
+		return nil, fmt.Errorf("unsupported request log outcome %q", filter.Outcome)
+	}
+	if query := strings.TrimSpace(filter.Query); query != "" {
+		pattern := "%" + query + "%"
+		param := placeholder(pattern)
+		where = append(where, fmt.Sprintf(`(
+			re.request_id ILIKE %[1]s OR re.connection_id ILIKE %[1]s OR re.public_model_id ILIKE %[1]s OR
+			re.upstream_model_id ILIKE %[1]s OR re.error_class ILIKE %[1]s OR
+			COALESCE(re.access_key_name,'') ILIKE %[1]s OR
+			COALESCE(u.email,'') ILIKE %[1]s OR COALESCE(t.name,'') ILIKE %[1]s
+		)`, param))
+	}
+	limitParam := placeholder(limit)
+	statement := `SELECT re.request_id, re.tenant_id, COALESCE(t.name,''),
+		re.user_id, COALESCE(u.email,''), COALESCE(re.access_key_name,''), re.connection_id, re.provider,
 		re.public_model_id, re.upstream_model_id, re.started_at, re.completed_at, re.status_code,
 		COALESCE(re.error_class,''), re.input_tokens, re.output_tokens, re.cost_micros,
 		re.first_token_ms, re.duration_ms
 		FROM request_events re
 		LEFT JOIN users u ON u.id=re.user_id
 		LEFT JOIN tenants t ON t.id=re.tenant_id
-		ORDER BY re.started_at DESC LIMIT $1`, limit)
+		WHERE ` + strings.Join(where, " AND ") + `
+		ORDER BY re.started_at DESC LIMIT ` + limitParam
+	rows, err := s.pool.Query(ctx, statement, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +183,7 @@ func (s *Store) ListAdminRequestLogs(ctx context.Context, limit int) ([]store.Ad
 		var item store.AdminRequestLog
 		if err := rows.Scan(
 			&item.RequestID, &item.TenantID, &item.TenantName, &item.UserID, &item.UserEmail,
-			&item.AccessKeyName, &item.Provider, &item.PublicModelID, &item.UpstreamModelID,
+			&item.AccessKeyName, &item.ConnectionID, &item.Provider, &item.PublicModelID, &item.UpstreamModelID,
 			&item.StartedAt, &item.CompletedAt, &item.StatusCode, &item.ErrorClass,
 			&item.InputTokens, &item.OutputTokens, &item.CostMicros, &item.FirstTokenMS, &item.DurationMS,
 		); err != nil {

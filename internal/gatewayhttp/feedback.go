@@ -7,10 +7,12 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/syntropy/model-gateway/internal/apperr"
 	"github.com/syntropy/model-gateway/internal/gateway"
+	"github.com/syntropy/model-gateway/internal/store"
 )
 
 const maxFeedbackBodyBytes = 64 << 10
@@ -55,9 +57,8 @@ type feedbackMaster struct {
 	Architecture string `json:"architecture"`
 }
 
-// handleFeedback accepts one already-normalized Master event. It authenticates
-// the access key, emits a structured log record and returns 202. Feedback is
-// intentionally not persisted and does not enter the user-feedback issue flow.
+// handleFeedback accepts one already-normalized Master event. A 202 response is
+// returned only after the event has been persisted for the console.
 func (s *Server) handleFeedback(w http.ResponseWriter, r *http.Request) {
 	principal, err := s.gateway.Authenticate(r.Context(), r.Header.Get("Authorization"))
 	if err != nil {
@@ -94,11 +95,39 @@ func (s *Server) handleFeedback(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, r, validationErr)
 		return
 	}
+	if headerReportID := strings.TrimSpace(r.Header.Get("X-Syntropy-Report-ID")); headerReportID != "" && headerReportID != payload.ReportID {
+		writeGatewayError(w, r, feedbackInvalid("X-Syntropy-Report-ID must match report_id.", "report_id"))
+		return
+	}
+	stored, err := s.gateway.RecordSyntropyFeedback(r.Context(), principal, payload.storeFeedback())
+	if err != nil {
+		s.logger.Error("persist Syntropy feedback", "report_id", payload.ReportID, "error", err)
+		writeGatewayError(w, r, apperr.New(http.StatusServiceUnavailable, "feedback_storage_unavailable", "The feedback could not be stored."))
+		return
+	}
 	s.logFeedback(principal, payload)
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"accepted":  true,
+		"stored":    stored,
 		"report_id": payload.ReportID,
 	})
+}
+
+func (payload feedbackPayload) storeFeedback() store.SyntropyFeedback {
+	event := payload.Event
+	return store.SyntropyFeedback{
+		ReportID: payload.ReportID, SchemaVersion: payload.SchemaVersion,
+		Fingerprint: payload.Fingerprint, OccurrenceCount: payload.OccurrenceCount,
+		EventID: event.EventID, Source: event.Source, Kind: event.Kind, Severity: event.Severity,
+		Component: event.Component, ErrorCode: event.ErrorCode, Message: event.Message,
+		Stack: event.Stack, Route: event.Route, WindowID: event.WindowID, NodeID: event.NodeID,
+		AgentID: event.AgentID, TaskID: event.TaskID, ThreadID: event.ThreadID, TraceID: event.TraceID,
+		AppVersion: event.AppVersion, BuildVersion: event.BuildVersion, Platform: event.Platform,
+		Architecture: event.Architecture, OccurredAt: time.UnixMilli(event.OccurredAtMs).UTC(),
+		Attributes: event.Attributes, MasterID: payload.Master.ID,
+		MasterAppVersion: payload.Master.AppVersion, MasterPlatform: payload.Master.Platform,
+		MasterArchitecture: payload.Master.Architecture,
+	}
 }
 
 func (s *Server) logFeedback(principal *gateway.Principal, payload feedbackPayload) {

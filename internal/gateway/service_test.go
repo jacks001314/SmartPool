@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"testing"
 
 	"github.com/syntropy/model-gateway/internal/providerengine"
@@ -46,5 +47,51 @@ func TestMapEngineErrorPreservesProviderParam(t *testing.T) {
 	})
 	if mapped.Status != 400 || mapped.Code != "context_length_exceeded" || mapped.Param != "input" {
 		t.Fatalf("unexpected gateway error: %#v", mapped)
+	}
+}
+
+func TestRankPooledConnectionsOrdersPriorityGroupsAndRetainsEveryCandidate(t *testing.T) {
+	connections := []store.ProviderConnection{
+		{ID: "con_low", RoutingPriority: 10, RoutingWeight: 1},
+		{ID: "con_primary_b", RoutingPriority: 100, RoutingWeight: 3},
+		{ID: "con_middle", RoutingPriority: 50, RoutingWeight: 1},
+		{ID: "con_primary_a", RoutingPriority: 100, RoutingWeight: 1},
+	}
+	ranked := rankPooledConnections(connections)
+	if len(ranked) != len(connections) {
+		t.Fatalf("ranked candidate count=%d, want %d", len(ranked), len(connections))
+	}
+	if ranked[0].RoutingPriority != 100 || ranked[1].RoutingPriority != 100 || ranked[2].RoutingPriority != 50 || ranked[3].RoutingPriority != 10 {
+		t.Fatalf("unexpected priority order: %+v", ranked)
+	}
+	seen := make(map[string]bool)
+	for _, connection := range ranked {
+		seen[connection.ID] = true
+	}
+	for _, connection := range connections {
+		if !seen[connection.ID] {
+			t.Fatalf("candidate %s was dropped: %+v", connection.ID, ranked)
+		}
+	}
+}
+
+func TestShouldRetryWithNextConnection(t *testing.T) {
+	ctx := context.Background()
+	if !shouldRetryWithNextConnection(ctx, &providerengine.Error{Status: 502, Code: "provider_unavailable"}, 1, 2) {
+		t.Fatal("provider outage should fail over")
+	}
+	if !shouldRetryWithNextConnection(ctx, &providerengine.Error{Status: 424, Code: "provider_auth_failed"}, 1, 2) {
+		t.Fatal("provider authentication failure should fail over")
+	}
+	if shouldRetryWithNextConnection(ctx, &providerengine.Error{Status: 400, Code: "invalid_request"}, 1, 2) {
+		t.Fatal("invalid client requests must not be replayed")
+	}
+	if shouldRetryWithNextConnection(ctx, &providerengine.Error{Status: 502, Code: "provider_unavailable"}, 2, 2) {
+		t.Fatal("the final candidate must not trigger another retry")
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if shouldRetryWithNextConnection(canceled, &providerengine.Error{Status: 502, Code: "provider_unavailable"}, 1, 2) {
+		t.Fatal("a canceled client request must not fail over")
 	}
 }

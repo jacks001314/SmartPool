@@ -362,6 +362,57 @@ type Feedback struct {
 	ResolvedAt          *time.Time `json:"resolved_at,omitempty"`
 }
 
+// SyntropyFeedback is one normalized runtime feedback upload from a Syntropy
+// Master. It is separate from Feedback, which represents a console-authored
+// report that is delivered to GitHub Issues.
+type SyntropyFeedback struct {
+	ReportID           string            `json:"report_id"`
+	SchemaVersion      int               `json:"schema_version"`
+	Fingerprint        string            `json:"fingerprint"`
+	OccurrenceCount    uint32            `json:"occurrence_count"`
+	EventID            string            `json:"event_id"`
+	TenantID           string            `json:"tenant_id"`
+	TenantName         string            `json:"tenant_name"`
+	UserID             string            `json:"user_id"`
+	UserEmail          string            `json:"user_email"`
+	UserDisplayName    string            `json:"user_display_name"`
+	AccessKeyID        string            `json:"access_key_id"`
+	AccessKeyName      string            `json:"access_key_name"`
+	Source             string            `json:"source"`
+	Kind               string            `json:"kind"`
+	Severity           string            `json:"severity"`
+	Component          string            `json:"component,omitempty"`
+	ErrorCode          string            `json:"error_code,omitempty"`
+	Message            string            `json:"message,omitempty"`
+	Stack              string            `json:"stack,omitempty"`
+	Route              string            `json:"route,omitempty"`
+	WindowID           string            `json:"window_id,omitempty"`
+	NodeID             string            `json:"node_id,omitempty"`
+	AgentID            string            `json:"agent_id,omitempty"`
+	TaskID             string            `json:"task_id,omitempty"`
+	ThreadID           string            `json:"thread_id,omitempty"`
+	TraceID            string            `json:"trace_id,omitempty"`
+	AppVersion         string            `json:"app_version,omitempty"`
+	BuildVersion       string            `json:"build_version,omitempty"`
+	Platform           string            `json:"platform,omitempty"`
+	Architecture       string            `json:"architecture,omitempty"`
+	OccurredAt         time.Time         `json:"occurred_at"`
+	Attributes         map[string]string `json:"attributes,omitempty"`
+	MasterID           string            `json:"master_id,omitempty"`
+	MasterAppVersion   string            `json:"master_app_version,omitempty"`
+	MasterPlatform     string            `json:"master_platform,omitempty"`
+	MasterArchitecture string            `json:"master_architecture,omitempty"`
+	ReceivedAt         time.Time         `json:"received_at"`
+}
+
+type SyntropyFeedbackStats struct {
+	Total          int64      `json:"total"`
+	Last24h        int64      `json:"last_24h"`
+	Errors24h      int64      `json:"errors_24h"`
+	Tests          int64      `json:"tests"`
+	LastReceivedAt *time.Time `json:"last_received_at,omitempty"`
+}
+
 type UserUsageSummary struct {
 	Requests      int64      `json:"requests"`
 	Errors        int64      `json:"errors"`
@@ -400,6 +451,7 @@ type AdminRequestLog struct {
 	UserID          string     `json:"user_id"`
 	UserEmail       string     `json:"user_email"`
 	AccessKeyName   string     `json:"access_key_name"`
+	ConnectionID    string     `json:"connection_id"`
 	Provider        string     `json:"provider"`
 	PublicModelID   string     `json:"public_model_id"`
 	UpstreamModelID string     `json:"upstream_model_id"`
@@ -412,6 +464,15 @@ type AdminRequestLog struct {
 	CostMicros      int64      `json:"cost_micros"`
 	FirstTokenMS    *int       `json:"first_token_ms,omitempty"`
 	DurationMS      *int       `json:"duration_ms,omitempty"`
+}
+
+type AdminRequestLogFilter struct {
+	Query    string
+	Outcome  string
+	Provider string
+	From     *time.Time
+	To       *time.Time
+	Limit    int
 }
 
 type AdminStats struct {
@@ -515,10 +576,13 @@ type Store interface {
 	ListFeedback(context.Context, string, int) ([]Feedback, error)
 	UpdateFeedback(context.Context, string, string, string, time.Time, *time.Time) error
 	UpdateFeedbackDelivery(context.Context, string, string, int64, string, string, time.Time) error
+	CreateSyntropyFeedback(context.Context, *SyntropyFeedback) (bool, error)
+	ListSyntropyFeedback(context.Context, int) ([]SyntropyFeedback, error)
+	SyntropyFeedbackStats(context.Context, time.Time) (*SyntropyFeedbackStats, error)
 
 	CreateAuditLog(context.Context, *AuditLog) error
 	ListAuditLogs(context.Context, int) ([]AuditLog, error)
-	ListAdminRequestLogs(context.Context, int) ([]AdminRequestLog, error)
+	ListAdminRequestLogs(context.Context, AdminRequestLogFilter) ([]AdminRequestLog, error)
 	AdminUserUsage(context.Context, time.Time) (map[string]UserUsageSummary, error)
 	AdminUsageOverview(context.Context, time.Time, time.Time, int) (*AdminUsageOverview, error)
 	AdminStats(context.Context, time.Time) (*AdminStats, error)

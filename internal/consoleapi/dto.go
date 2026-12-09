@@ -100,6 +100,25 @@ type userDTO struct {
 	Usage                     *store.UserUsageSummary `json:"usage,omitempty"`
 }
 
+type serviceHealthDTO struct {
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	LatencyMS int64  `json:"latency_ms"`
+}
+
+type upstreamHealthDTO struct {
+	ID              string     `json:"id"`
+	Provider        string     `json:"provider"`
+	Name            string     `json:"name"`
+	Status          string     `json:"status"`
+	Enabled         bool       `json:"enabled"`
+	RoutingPriority int        `json:"routing_priority"`
+	RoutingWeight   int        `json:"routing_weight"`
+	ModelCount      int        `json:"model_count"`
+	LastVerifiedAt  *time.Time `json:"last_verified_at,omitempty"`
+	LastErrorClass  string     `json:"last_error_class,omitempty"`
+}
+
 type sessionDTO struct {
 	User      userDTO   `json:"user"`
 	Tenant    tenantDTO `json:"tenant"`

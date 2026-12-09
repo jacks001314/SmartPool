@@ -77,7 +77,7 @@ const adminNav = [
   { path: '/admin/users', label: '用户', icon: UsersThree },
   { path: '/admin/usage', label: '用量', icon: ChartBar },
   { path: '/admin/models', label: '模型与渠道', icon: Cube },
-  { path: '/admin/feedback', label: 'Syntropy 问题', icon: ChatCircleDots },
+  { path: '/admin/feedback', label: 'Syntropy 反馈', icon: ChatCircleDots },
   { path: '/admin/health', label: '系统状态', icon: Pulse },
   { path: '/admin/audit', label: '日志中心', icon: ListMagnifyingGlass },
 ]
@@ -157,7 +157,7 @@ export default function App() {
     '/app/overview': '概览', '/app/onboarding': '首次接入', '/app/models': '可用模型', '/app/connections': '自由上游',
     '/app/access-keys': '访问密钥', '/app/usage': '用量与请求', '/app/settings': '设置',
     '/admin/users': '用户管理', '/admin/usage': '用量总览', '/admin/models': '模型与渠道',
-    '/admin/feedback': 'Syntropy 问题', '/admin/health': '系统状态', '/admin/audit': '日志中心',
+    '/admin/feedback': 'Syntropy 反馈', '/admin/health': '系统状态', '/admin/audit': '日志中心',
   }
   const documentTitle = path.startsWith('/app/connections/')
     ? '连接详情'
@@ -357,7 +357,7 @@ export default function App() {
         {path === '/admin/usage' && <AdminUsagePage notify={notify} navigate={navigate} />}
         {path === '/admin/models' && <AdminModelsPage notify={notify} />}
         {path === '/admin/feedback' && <AdminFeedbackPage notify={notify} />}
-        {path === '/admin/health' && <AdminHealthPage notify={notify} />}
+        {path === '/admin/health' && <AdminHealthPage notify={notify} navigate={navigate} />}
         {path === '/admin/audit' && <AdminAuditPage notify={notify} />}
         {!['/', '/app', '/app/overview', '/app/onboarding', '/app/models', '/app/connections', '/app/access-keys', '/app/usage', '/app/settings', '/admin/users', '/admin/usage', '/admin/models', '/admin/feedback', '/admin/health', '/admin/audit'].includes(path) && !path.startsWith('/app/connections/') && !path.startsWith('/app/access-keys/') && <NotFoundPage navigate={navigate} />}
       </ConsoleShell>
