@@ -4,7 +4,8 @@
 .public-header .brand-lockup { gap: 10px; }
 .public-header .brand-copy strong { color: #171715; font-size: 15px; letter-spacing: -.025em; }
 .public-header .brand-copy span { color: #8d8d87; font-size: 9px; }
-.public-header .brand-mark { width: 28px; height: 28px; border-radius: 7px; background: #181816; }
+.public-header .brand-mark { width: 29px; height: 29px; border-radius: 7px; background: transparent; }
+.public-header .brand-mark img { width: 29px; height: 29px; }
 .public-header nav { display: flex; align-items: center; gap: 29px; margin-left: auto; margin-right: 28px; color: #6d6d68; font-size: 12px; }
 .public-header nav a:hover { color: #181816; }
 .public-actions { display: flex; align-items: center; gap: 15px; }
@@ -35,7 +36,7 @@
 .public-product-body { min-height: 398px; display: grid; grid-template-columns: 158px minmax(0,1fr); }
 .public-product-rail { padding: 13px 10px; background: #f8f8f6; border-right: 1px solid #e8e8e3; }
 .public-product-rail-brand { display: flex; align-items: center; gap: 7px; margin-bottom: 17px; }
-.public-product-rail-brand span { width: 19px; height: 19px; display: grid; place-items: center; color: #fff; background: #181816; border-radius: 5px; font-size: 9px; font-weight: 700; }
+.public-product-rail-brand img { width: 18px; height: 18px; display: block; object-fit: contain; }
 .public-product-rail-brand strong { color: #3f3f3a; font-size: 10px; }
 .public-product-rail button { width: 100%; padding: 6px 7px; color: #60605b; background: #fff; border: 1px solid #e1e1dc; border-radius: 5px; font-size: 9px; text-align: left; }
 .public-product-rail-label { display: block; margin: 19px 6px 5px; color: #aaa9a3; font-size: 8px; }
