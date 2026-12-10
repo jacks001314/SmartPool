@@ -123,6 +123,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /readyz", s.handleReady)
 	mux.HandleFunc("GET /api/v1/public/config", s.handlePublicConfig)
+	mux.HandleFunc("GET /api/v1/public/models", s.handlePublicModels)
+	mux.HandleFunc("GET /api/v1/public/release", s.handlePublicRelease)
 	mux.HandleFunc("POST /api/v1/device-authorizations", s.handleDeviceAuthorizationStart)
 	mux.HandleFunc("POST /api/v1/oauth/token", s.handleOAuthToken)
 	mux.HandleFunc("POST /api/v1/oauth/refresh", s.handleOAuthRefresh)
