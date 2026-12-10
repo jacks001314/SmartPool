@@ -1,14 +1,21 @@
 import {
   ArrowRight,
   Check,
+  Desktop,
   DownloadSimple,
-  FileText,
+  GitBranch,
+  HardDrives,
   LockKey,
   ShieldCheck,
   Sparkle,
+  UsersThree,
+  Code,
+  Cpu,
+  FileText,
+  Browser,
 } from '@phosphor-icons/react'
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Logo } from '../components/ui'
+import { Logo } from '../components/ui'
 import { fetchPublicModels, fetchPublicRelease, type PublicModel, type PublicRelease } from '../public-api'
 
 type PublicPageProps = {
@@ -66,52 +73,89 @@ function PublicHome({ navigate, signedIn, githubEnabled, googleEnabled, lanxinEn
     <>
       <section className="public-hero">
         <div className="public-hero-copy">
-          <span className="public-kicker">Syntropy Desktop</span>
-          <h1>安装一次。<br />你的模型，马上可用。</h1>
-          <p>下载 Syntropy，启动时创建本地工作区，用已有的 {providers.length ? providers.join('、') : 'Syntropy'} 账号登录。模型连接、凭据和更新都由应用自动完成。</p>
+          <span className="public-kicker">Syntropy for desktop</span>
+          <h1>你的 Agent 集群，<br /><span>从一个应用开始。</span></h1>
+          <p>在本地或自己的服务器上运行 Codex Agent，把项目文件、终端、浏览器和模型放在同一个工作区里。</p>
           <div className="public-hero-actions">
             {signedIn ? (
-              <Button variant="primary" size="lg" onClick={() => navigate('/app/overview')} iconRight={ArrowRight}>进入控制台</Button>
+              <button className="button button--primary button--lg" type="button" onClick={() => navigate('/app/overview')}>进入控制台 <ArrowRight size={17} /></button>
             ) : (
               <button className="button button--primary button--lg" type="button" onClick={() => navigate('/download')}><DownloadSimple size={18} weight="bold" /> 下载 Syntropy</button>
             )}
-            <a className="public-text-link" href="/guide/install" onClick={(event) => { event.preventDefault(); navigate('/guide/install') }}>先看安装流程 <ArrowRight size={15} /></a>
+            <button className="public-text-link" type="button" onClick={() => navigate('/guide/install')}>查看安装方式 <ArrowRight size={15} /></button>
           </div>
+          <p className="public-platform-note">Windows 10+ · macOS 12+ · 首次启动无需配置</p>
           <div className="public-trust-row">
-            <span><ShieldCheck size={16} /> 安装包签名校验</span>
-            <span><LockKey size={16} /> 密钥保存在系统安全存储</span>
+            <span><ShieldCheck size={16} /> 工件签名校验</span>
+            <span><LockKey size={16} /> 凭据留在本机</span>
+            {providers.length > 0 && <span>{providers.join(' / ')} 一键登录</span>}
           </div>
         </div>
-        <div className="public-hero-visual" aria-label="Syntropy 首次启动流程">
-          <div className="public-visual-top"><span className="public-window-dot" /><span className="public-window-dot" /><span className="public-window-dot" /><span>首次启动</span></div>
-          <div className="public-visual-content">
-            <span className="public-visual-icon"><Sparkle size={24} weight="duotone" /></span>
-            <h2>让 Syntropy 准备就绪</h2>
-            <p>本地工作区已在当前设备创建</p>
-            <div className="public-step-list">
-              <div><span className="public-step-state">1</span><div><strong>检查系统与网络</strong><small>Windows 10+ / macOS 12+</small></div><Check size={17} /></div>
-              <div><span className="public-step-state">2</span><div><strong>准备本地组件</strong><small>已通过签名校验</small></div><Check size={17} /></div>
-              <div data-active="true"><span className="public-step-state">3</span><div><strong>登录 Syntropy 账号</strong><small>在浏览器中完成授权</small></div><ArrowRight size={17} /></div>
-              <div><span className="public-step-state">4</span><div><strong>配置模型</strong><small>登录后自动完成</small></div></div>
+        <div className="public-product-frame" aria-label="Syntropy Agent 工作区界面预览">
+          <div className="public-product-bar">
+            <span className="public-window-dots"><i /><i /><i /></span>
+            <span className="public-product-title">Syntropy</span>
+            <span className="public-product-status"><i /> 集群在线</span>
+          </div>
+          <div className="public-product-body">
+            <aside className="public-product-rail">
+              <div className="public-product-rail-brand"><span>S</span><strong>Syntropy</strong></div>
+              <button type="button">＋ 新会话</button>
+              <span className="public-product-rail-label">工作区</span>
+              <div className="public-product-rail-row is-active"><Code size={13} /> product-web</div>
+              <div className="public-product-rail-row"><Code size={13} /> api-service</div>
+              <span className="public-product-rail-label">节点</span>
+              <div className="public-product-rail-row"><i className="is-online" /> 本机</div>
+              <div className="public-product-rail-row"><i className="is-online" /> build-01</div>
+            </aside>
+            <div className="public-product-main">
+              <div className="public-product-main-head">
+                <div><strong>实现账户设置页</strong><span>product-web</span></div>
+                <div className="public-product-model"><Sparkle size={13} /> Syntropy 模型平台 <span>⌄</span></div>
+              </div>
+              <div className="public-product-conversation">
+                <div className="public-product-prompt"><span className="public-product-avatar">你</span><p>加一个账户设置页，并提供登录设备管理。最后补上端到端测试。</p></div>
+                <div className="public-product-agent">
+                  <span className="public-product-avatar public-product-avatar--agent"><Cpu size={13} /></span>
+                  <div>
+                    <strong>Syntropy Agent</strong>
+                    <div className="public-product-task"><Check size={12} /> 读取项目结构与现有路由</div>
+                    <div className="public-product-task"><Check size={12} /> 更新设置页与会话授权接口</div>
+                    <div className="public-product-task is-current"><span /> 验证登录、设备撤销与窄屏布局</div>
+                    <div className="public-product-code"><span>src/pages/SettingsPage.tsx</span><code>+ 已授权设备</code><code>+ 撤销当前设备</code></div>
+                  </div>
+                </div>
+              </div>
+              <div className="public-product-composer"><span>继续描述你想完成的事情…</span><div><button type="button">本机</button><button type="button" className="public-product-send"><ArrowRight size={13} /></button></div></div>
             </div>
-            <button className="public-visual-cta" type="button" onClick={() => navigate('/download')}>从下载开始 <ArrowRight size={15} /></button>
           </div>
         </div>
       </section>
-      <section className="public-feature-strip">
-        <div><strong>从下载到可用</strong><span>一条安装路径，不需要手工拼配置。</span></div>
-        <div><strong>模型由平台托管</strong><span>登录后获取当前可用模型与权限。</span></div>
-        <div><strong>设备随时可撤销</strong><span>在账号设置里管理每台已授权设备。</span></div>
+      <section className="public-proof-row">
+        <span>本地工作区</span><i /><span>远程节点</span><i /><span>多 Agent 协作</span><i /><span>项目文件与终端</span><i /><span>统一模型入口</span>
       </section>
-      <section className="public-section public-how">
-        <div className="public-section-heading"><span className="public-kicker">第一次使用</span><h2>不需要先理解网关。</h2><p>网站负责开始，应用负责把本地工作区和模型服务准备好。</p></div>
-        <div className="public-how-grid">
-          <article><span>01</span><h3>下载并安装</h3><p>选择当前系统，核对安装包校验值后运行安装程序。</p></article>
-          <article><span>02</span><h3>启动并登录</h3><p>首次启动创建本地工作区，浏览器完成账号授权。</p></article>
-          <article><span>03</span><h3>开始工作</h3><p>应用自动接入可用模型，直接打开一个新会话。</p></article>
+      <section className="public-feature-section">
+        <div className="public-section-lead"><span className="public-kicker">Agent workspace</span><h2>一个工作区，覆盖完整的开发任务。</h2><p>从代码修改到运行验证，把需要协作的部分交给多个 Agent；需要你确认和修改的地方仍留在同一块工作区。</p></div>
+        <div className="public-feature-grid">
+          <article className="public-feature-card public-feature-card--wide"><span className="public-feature-icon"><UsersThree size={21} /></span><h3>Agent 团队协作</h3><p>为一个任务分配多个 Agent，保持上下文、运行状态和产出可追踪。</p><div className="public-feature-diagram"><span>主 Agent</span><i /><div><em>前端</em><em>后端</em><em>测试</em></div></div></article>
+          <article className="public-feature-card"><span className="public-feature-icon"><HardDrives size={21} /></span><h3>本地与远程节点</h3><p>在本机创建集群，再把工作节点部署到自己的服务器。</p></article>
+          <article className="public-feature-card"><span className="public-feature-icon"><Browser size={21} /></span><h3>内置浏览器与终端</h3><p>Agent 可以直接检查页面、操作终端，并把结果带回会话。</p></article>
+          <article className="public-feature-card"><span className="public-feature-icon"><GitBranch size={21} /></span><h3>项目与改动审阅</h3><p>在同一个窗口中查看文件变更、运行记录和审查结果。</p></article>
         </div>
       </section>
-      <section className="public-cta"><div><span className="public-kicker">准备好了吗</span><h2>从安装 Syntropy 开始。</h2><p>下载、登录和模型配置都可以在首次启动中完成。</p></div><button className="button button--primary button--lg" type="button" onClick={() => navigate('/download')}>查看下载选项 <ArrowRight size={17} /></button></section>
+      <section className="public-dark-section">
+        <div className="public-dark-copy"><span className="public-kicker">Models & accounts</span><h2>模型连接，登录即用。</h2><p>使用 Syntropy 模型平台账号，应用会自动配置本机模型连接；也可以接入自己的 Provider、ChatGPT 账号或本机模型。</p><div className="public-dark-actions"><button type="button" onClick={() => navigate('/models')}>查看模型服务 <ArrowRight size={15} /></button><button type="button" onClick={() => navigate('/download')}>下载应用</button></div></div>
+        <div className="public-model-card"><div><span className="public-model-card-mark"><Sparkle size={18} /></span><div><strong>Syntropy 模型平台</strong><span>已登录 · 自动刷新</span></div><em>推荐</em></div><div className="public-model-card-path"><span>模型</span><code>/v1/models</code></div><div className="public-model-card-path"><span>状态</span><strong><i /> 连接正常</strong></div><div className="public-model-card-path"><span>API Key</span><span>由应用管理</span></div></div>
+      </section>
+      <section className="public-workflow-section">
+        <div className="public-section-lead"><span className="public-kicker">Get started</span><h2>三步，进入第一个会话。</h2></div>
+        <div className="public-workflow-grid">
+          <article><span>01</span><DownloadSimple size={19} /><h3>下载并安装</h3><p>选择当前系统的安装包。安装器会完成应用与本地运行时的准备。</p></article>
+          <article><span>02</span><LockKey size={19} /><h3>登录一次</h3><p>在浏览器完成账号授权。安装和首次启动不要求登录。</p></article>
+          <article><span>03</span><Desktop size={19} /><h3>开始工作</h3><p>模型、默认工作区和本地集群会自动就绪。</p></article>
+        </div>
+      </section>
+      <section className="public-final-cta"><div><span className="public-kicker">Start building</span><h2>把下一项工作交给 Syntropy。</h2><p>下载桌面应用，在自己的设备上创建一个完整的 Agent 工作区。</p></div><button className="button button--primary button--lg" type="button" onClick={() => navigate('/download')}><DownloadSimple size={18} /> 下载 Syntropy</button></section>
     </>
   )
 }

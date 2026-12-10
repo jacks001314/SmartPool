@@ -49,7 +49,7 @@ export function Logo({ compact = false }: { compact?: boolean }) {
       {!compact && (
         <span className="brand-copy">
           <strong>Syntropy</strong>
-          <span>Model Gateway</span>
+          <span>Agent Workspace</span>
         </span>
       )}
     </div>
