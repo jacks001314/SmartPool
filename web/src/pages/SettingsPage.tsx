@@ -2,6 +2,7 @@ import {
   CheckCircle,
   Database,
   Desktop,
+  Key,
   DeviceMobile,
   LockKey,
   Monitor,
@@ -26,6 +27,16 @@ import type { ThemePreference } from '../types'
 type SettingsTab = 'profile' | 'security' | 'data' | 'advanced'
 
 type Notify = (title: string, description?: string, tone?: 'success' | 'danger' | 'info') => void
+
+type DesktopGrant = {
+  id: string
+  device_name: string
+  client_id: string
+  created_at: string
+  last_used_at?: string
+  revoked_at?: string
+  expires_at: string
+}
 
 export function SettingsPage({
   theme,
@@ -55,6 +66,9 @@ export function SettingsPage({
   const [sessions, setSessions] = useState<LoginSessionInfo[]>([])
   const [sessionsLoading, setSessionsLoading] = useState(false)
   const [revokingSession, setRevokingSession] = useState<string | null>(null)
+  const [desktopGrants, setDesktopGrants] = useState<DesktopGrant[]>([])
+  const [desktopGrantsLoading, setDesktopGrantsLoading] = useState(false)
+  const [revokingDesktopGrant, setRevokingDesktopGrant] = useState<string | null>(null)
 
   useEffect(() => {
     setDisplayName(session?.user.displayName ?? '')
@@ -72,9 +86,23 @@ export function SettingsPage({
     }
   }, [notify])
 
+  const loadDesktopGrants = useCallback(async () => {
+    setDesktopGrantsLoading(true)
+    try {
+      const result = await api.desktopGrants()
+      setDesktopGrants(result.data)
+    } catch (err) {
+      notify('无法读取设备授权', err instanceof Error ? err.message : '请稍后重试。', 'danger')
+    } finally {
+      setDesktopGrantsLoading(false)
+    }
+  }, [notify])
+
   useEffect(() => {
-    if (tab === 'security') void loadSessions()
-  }, [tab, loadSessions])
+    if (tab !== 'security') return
+    void loadSessions()
+    void loadDesktopGrants()
+  }, [tab, loadSessions, loadDesktopGrants])
 
   async function saveProfile(event: FormEvent) {
     event.preventDefault()
@@ -130,6 +158,23 @@ export function SettingsPage({
       notify('撤销会话失败', err instanceof Error ? err.message : '请稍后重试。', 'danger')
     } finally {
       setRevokingSession(null)
+    }
+  }
+
+  async function revokeDesktopGrant(grant: DesktopGrant) {
+    setRevokingDesktopGrant(grant.id)
+    try {
+      await api.revokeDesktopGrant(grant.id)
+      setDesktopGrants((items) =>
+        items.map((item) =>
+          item.id === grant.id ? { ...item, revoked_at: new Date().toISOString() } : item,
+        ),
+      )
+      notify('设备授权已撤销', `${grant.device_name || '该设备'}需要重新登录才能继续使用。`)
+    } catch (err) {
+      notify('撤销设备授权失败', err instanceof Error ? err.message : '请稍后重试。', 'danger')
+    } finally {
+      setRevokingDesktopGrant(null)
     }
   }
 
@@ -309,6 +354,55 @@ export function SettingsPage({
 
               <Card className="settings-card">
                 <div className="settings-card-heading">
+                  <div>
+                    <h2>桌面设备</h2>
+                    <p>{desktopGrantsLoading ? '正在读取设备授权…' : `已授权 ${desktopGrants.filter(isActiveDesktopGrant).length} 台设备使用此账号。`}</p>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    loading={desktopGrantsLoading}
+                    onClick={() => void loadDesktopGrants()}
+                  >
+                    刷新
+                  </Button>
+                </div>
+                <div className="session-list">
+                  {desktopGrants.map((grant) => {
+                    const active = isActiveDesktopGrant(grant)
+                    return (
+                      <div className="session-item" key={grant.id}>
+                        <span className="session-icon"><Key size={20} weight="duotone" /></span>
+                        <div>
+                          <strong>
+                            {grant.device_name || '未命名设备'}
+                            {!active && <span className="current-session">{grant.revoked_at ? '已撤销' : '已过期'}</span>}
+                          </strong>
+                          <p>
+                            客户端 {grant.client_id} · 授权于 {formatDate(grant.created_at)} · 最后使用 {grant.last_used_at ? formatDate(grant.last_used_at) : '尚未使用'}
+                          </p>
+                          <p>有效期至 {formatDate(grant.expires_at)}</p>
+                        </div>
+                        {active && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            loading={revokingDesktopGrant === grant.id}
+                            onClick={() => void revokeDesktopGrant(grant)}
+                          >
+                            撤销
+                          </Button>
+                        )}
+                      </div>
+                    )
+                  })}
+                  {!desktopGrantsLoading && desktopGrants.length === 0 && (
+                    <p className="muted-copy">还没有桌面设备使用此账号。首次登录桌面应用后，设备会显示在这里。</p>
+                  )}
+                </div>
+              </Card>
+
+              <Card className="settings-card">
+                <div className="settings-card-heading">
                   <div><h2>当前登录</h2><p>退出后需要重新输入邮箱和密码。</p></div>
                   <Button variant="danger-soft" icon={SignOut} onClick={onLogout}>退出登录</Button>
                 </div>
@@ -396,6 +490,12 @@ function describeUserAgent(userAgent: string) {
 
 function isMobileAgent(userAgent: string) {
   return /iphone|ipad|android|mobile/i.test(userAgent ?? '')
+}
+
+function isActiveDesktopGrant(grant: DesktopGrant) {
+  if (grant.revoked_at) return false
+  const expiresAt = new Date(grant.expires_at).getTime()
+  return !Number.isNaN(expiresAt) && expiresAt > Date.now()
 }
 
 function formatDate(value: string) {
