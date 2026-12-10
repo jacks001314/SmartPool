@@ -60,7 +60,7 @@ export function PublicSite({ path, navigate, signedIn, githubEnabled, googleEnab
         {path === '/models' && <PublicModels navigate={navigate} />}
       </main>
       <footer className="public-footer">
-        <span>Syntropy Model Gateway</span>
+        <span>Syntropy</span>
         <div><a href="/terms.html">服务条款</a><a href="/privacy.html">隐私政策</a><a href="/guide/install" onClick={(event) => { event.preventDefault(); navigate('/guide/install') }}>帮助</a></div>
       </footer>
     </div>
@@ -99,7 +99,7 @@ function PublicHome({ navigate, signedIn, githubEnabled, googleEnabled, lanxinEn
           </div>
           <div className="public-product-body">
             <aside className="public-product-rail">
-              <div className="public-product-rail-brand"><span>S</span><strong>Syntropy</strong></div>
+              <div className="public-product-rail-brand"><img src="/syntropy-mark.png" alt="" draggable={false} /><strong>Syntropy</strong></div>
               <button type="button">＋ 新会话</button>
               <span className="public-product-rail-label">工作区</span>
               <div className="public-product-rail-row is-active"><Code size={13} /> product-web</div>
@@ -137,10 +137,10 @@ function PublicHome({ navigate, signedIn, githubEnabled, googleEnabled, lanxinEn
       <section className="public-feature-section">
         <div className="public-section-lead"><span className="public-kicker">Agent workspace</span><h2>一个工作区，覆盖完整的开发任务。</h2><p>从代码修改到运行验证，把需要协作的部分交给多个 Agent；需要你确认和修改的地方仍留在同一块工作区。</p></div>
         <div className="public-feature-grid">
-          <article className="public-feature-card public-feature-card--wide"><span className="public-feature-icon"><UsersThree size={21} /></span><h3>Agent 团队协作</h3><p>为一个任务分配多个 Agent，保持上下文、运行状态和产出可追踪。</p><div className="public-feature-diagram"><span>主 Agent</span><i /><div><em>前端</em><em>后端</em><em>测试</em></div></div></article>
-          <article className="public-feature-card"><span className="public-feature-icon"><HardDrives size={21} /></span><h3>本地与远程节点</h3><p>在本机创建集群，再把工作节点部署到自己的服务器。</p></article>
-          <article className="public-feature-card"><span className="public-feature-icon"><Browser size={21} /></span><h3>内置浏览器与终端</h3><p>Agent 可以直接检查页面、操作终端，并把结果带回会话。</p></article>
-          <article className="public-feature-card"><span className="public-feature-icon"><GitBranch size={21} /></span><h3>项目与改动审阅</h3><p>在同一个窗口中查看文件变更、运行记录和审查结果。</p></article>
+          <article className="public-feature-card public-feature-card--wide"><span className="public-feature-icon"><UsersThree size={21} /></span><h3>多 Agent 团队协作</h3><p>把任务拆分给不同 Agent，保留上下文、运行状态与交付结果，并支持 fork 与 A2A 协作。</p><div className="public-feature-diagram"><span>主 Agent</span><i /><div><em>前端</em><em>后端</em><em>测试</em></div></div></article>
+          <article className="public-feature-card"><span className="public-feature-icon"><HardDrives size={21} /></span><h3>本机与自有服务器</h3><p>在同一工作区管理本机集群、远程 Master 和 Worker，文件和凭据保留在你指定的环境中。</p></article>
+          <article className="public-feature-card"><span className="public-feature-icon"><Browser size={21} /></span><h3>浏览器、终端与 Computer Use</h3><p>Agent 可以检查页面、操作终端和桌面应用，把执行结果与截图带回会话。</p></article>
+          <article className="public-feature-card"><span className="public-feature-icon"><GitBranch size={21} /></span><h3>项目、插件与会话工作台</h3><p>在同一个窗口中管理项目文件、变更审阅、插件工作台、自动化与会话记录。</p></article>
         </div>
       </section>
       <section className="public-dark-section">
