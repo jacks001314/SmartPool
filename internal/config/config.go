@@ -1,7 +1,10 @@
 package config
 
 import (
+	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -36,6 +39,8 @@ type Config struct {
 	SyntropyIssueToken       string
 	SyntropyIssueRepository  string
 	SyntropyIssueAPIConnect  string
+	UpdateDistributionURL    string
+	UpdatePublicKeyPEM       string
 	GoogleOAuthClientID      string
 	GoogleOAuthClientSecret  string
 	GoogleOAuthTokenConnect  string
@@ -110,6 +115,8 @@ func Load() (Config, error) {
 		SyntropyIssueToken:       strings.TrimSpace(os.Getenv("SYNTROPY_GITHUB_ISSUE_TOKEN")),
 		SyntropyIssueRepository:  env("SYNTROPY_GITHUB_ISSUE_REPO", "Ch3nYe/Syntropy"),
 		SyntropyIssueAPIConnect:  strings.TrimSpace(os.Getenv("SYNTROPY_GITHUB_ISSUE_API_CONNECT_ADDR")),
+		UpdateDistributionURL:    strings.TrimSpace(os.Getenv("UPDATE_DISTRIBUTION_URL")),
+		UpdatePublicKeyPEM:       strings.TrimSpace(os.Getenv("UPDATE_PUBLIC_KEY_PEM")),
 		GoogleOAuthClientID:      strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_ID")),
 		GoogleOAuthClientSecret:  strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET")),
 		GoogleOAuthTokenConnect:  strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_TOKEN_CONNECT_ADDR")),
@@ -234,6 +241,16 @@ func (c Config) Validate() error {
 			return errors.New("SYNTROPY_GITHUB_ISSUE_API_CONNECT_ADDR must be a loopback or private IP host:port")
 		}
 	}
+	if c.UpdateDistributionURL != "" {
+		parsed, err := url.ParseRequestURI(c.UpdateDistributionURL)
+		if err != nil || parsed.Host == "" || parsed.Scheme != "https" {
+			return errors.New("UPDATE_DISTRIBUTION_URL must be an absolute HTTPS URL")
+		}
+		if _, err := parseUpdatePublicKey(c.UpdatePublicKeyPEM); err != nil {
+			return fmt.Errorf("UPDATE_PUBLIC_KEY_PEM: %w", err)
+		}
+	}
+
 	if (c.GoogleOAuthClientID == "") != (c.GoogleOAuthClientSecret == "") {
 		return errors.New("GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET must be provided together")
 	}
@@ -342,6 +359,22 @@ func validConnectAddress(raw string) bool {
 	}
 	portNumber, err := strconv.Atoi(port)
 	return err == nil && portNumber > 0 && portNumber <= 65535
+}
+
+func parseUpdatePublicKey(raw string) (ed25519.PublicKey, error) {
+	block, _ := pem.Decode([]byte(strings.TrimSpace(raw)))
+	if block == nil {
+		return nil, errors.New("must be an Ed25519 PEM public key")
+	}
+	key, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return nil, errors.New("must be an Ed25519 PEM public key")
+	}
+	publicKey, ok := key.(ed25519.PublicKey)
+	if !ok {
+		return nil, errors.New("must be an Ed25519 PEM public key")
+	}
+	return publicKey, nil
 }
 func decodeSecret(raw string) ([]byte, error) {
 	raw = strings.TrimSpace(raw)

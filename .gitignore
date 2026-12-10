@@ -13,3 +13,4 @@ coverage.out
 .DS_Store
 Thumbs.db
 third_party/goproxy/
+.build/

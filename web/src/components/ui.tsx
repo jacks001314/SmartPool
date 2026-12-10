@@ -39,17 +39,12 @@ export function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <div className={cx('brand-lockup', compact && 'brand-lockup--compact')}>
       <span className="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 32 32" fill="none">
-          <path
-            d="M8.75 9.75c0-.966.784-1.75 1.75-1.75h10.75a1.75 1.75 0 1 1 0 3.5h-7a1 1 0 0 0-1 1v.5a1 1 0 0 0 1 1h4a3.5 3.5 0 0 1 0 7h-8a1.75 1.75 0 1 1 0-3.5h7a1 1 0 0 0 1-1v-.5a1 1 0 0 0-1-1h-4a3.5 3.5 0 0 1-3.5-3.5v-.5a3.5 3.5 0 0 1 3.5-3.5h.25a1.75 1.75 0 0 1 1.75 1.75Z"
-            fill="currentColor"
-          />
-        </svg>
+        <img src="/syntropy-mark.png" alt="" draggable={false} />
       </span>
       {!compact && (
         <span className="brand-copy">
           <strong>Syntropy</strong>
-          <span>Model Gateway</span>
+          <span>Agent Workspace</span>
         </span>
       )}
     </div>

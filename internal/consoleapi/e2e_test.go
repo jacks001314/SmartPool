@@ -3,6 +3,7 @@ package consoleapi_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/syntropy/model-gateway/internal/accesskeys"
 	"github.com/syntropy/model-gateway/internal/auth"
+	"github.com/syntropy/model-gateway/internal/chatgpt"
 	"github.com/syntropy/model-gateway/internal/config"
 	"github.com/syntropy/model-gateway/internal/connections"
 	"github.com/syntropy/model-gateway/internal/consoleapi"
@@ -92,7 +94,12 @@ func (f *fakeEngine) Responses(_ context.Context, _ providerengine.Credential, _
 func (f *fakeEngine) ResponsesStream(_ context.Context, _ providerengine.Credential, _ json.RawMessage, publicModel string) (*providerengine.Stream, error) {
 	f.mu.Lock()
 	f.streams++
+	fail := f.failNext
+	f.failNext = false
 	f.mu.Unlock()
+	if fail {
+		return nil, &providerengine.Error{Status: 502, Code: "provider_unavailable", Message: "The fake provider stream failed."}
+	}
 	events := make(chan providerengine.StreamEvent, 4)
 	go func() {
 		defer close(events)
@@ -144,6 +151,11 @@ type testEnv struct {
 	issues       *fakeSyntropyIssueReporter
 }
 
+type testRuntimeOptions struct {
+	ConnectionOptions []connections.Option
+	GatewayOptions    []gateway.Option
+}
+
 func newTestEnv(t *testing.T) *testEnv {
 	issues := &fakeSyntropyIssueReporter{issueURL: "https://github.com/Ch3nYe/Syntropy/issues/42"}
 	env := newTestEnvBase(t, nil, consoleapi.WithSyntropyIssueReporter(issues))
@@ -153,6 +165,10 @@ func newTestEnv(t *testing.T) *testEnv {
 }
 
 func newTestEnvBase(t *testing.T, configure func(*config.Config), options ...consoleapi.Option) *testEnv {
+	return newTestEnvBaseWithRuntime(t, configure, testRuntimeOptions{}, options...)
+}
+
+func newTestEnvBaseWithRuntime(t *testing.T, configure func(*config.Config), runtimeOptions testRuntimeOptions, options ...consoleapi.Option) *testEnv {
 	t.Helper()
 	key, err := secure.GenerateKeyBase64()
 	if err != nil {
@@ -187,12 +203,12 @@ func newTestEnvBase(t *testing.T, configure func(*config.Config), options ...con
 	if err != nil {
 		t.Fatal(err)
 	}
-	connectionService, err := connections.New(db, credentialService, engine, true)
+	connectionService, err := connections.New(db, credentialService, engine, true, runtimeOptions.ConnectionOptions...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	keyService := accesskeys.New(db, cfg.AccessKeyHMACSecret)
-	gatewayService := gateway.New(db, engine, limiter, credentialService, cfg.AccessKeyHMACSecret)
+	gatewayService := gateway.New(db, engine, limiter, credentialService, cfg.AccessKeyHMACSecret, runtimeOptions.GatewayOptions...)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	consoleServer := httptest.NewServer(consoleapi.New(cfg, db, authService, connectionService, keyService, gatewayService, logger, nil, options...).Handler())
 	gatewayServer := httptest.NewServer(gatewayhttp.New(gatewayService, logger, nil).Handler())
@@ -404,6 +420,53 @@ func TestEndToEndControlPlaneAndGateway(t *testing.T) {
 	errorBody, _ := body["error"].(map[string]any)
 	if errorBody["code"] != "access_key_revoked" && errorBody["code"] != "invalid_api_key" {
 		t.Fatalf("unexpected revoke code %+v", body)
+	}
+}
+
+func TestGatewayFailsOverToNextActiveConnection(t *testing.T) {
+	env := newTestEnv(t)
+	env.createConnection(t)
+	env.createConnection(t)
+	env.createAccessKey(t, 60, 2, nil)
+
+	env.engine.mu.Lock()
+	env.engine.failNext = true
+	env.engine.mu.Unlock()
+	status, body, raw, _ := env.gatewayRequest(t, map[string]any{
+		"model": "openai/gpt-5-codex", "input": "fail over to the second channel", "stream": false,
+	}, env.secret)
+	if status != http.StatusOK {
+		t.Fatalf("failover response status=%d body=%s", status, raw)
+	}
+	if !strings.Contains(raw, "hello from fake") {
+		t.Fatalf("unexpected failover response body %s", raw)
+	}
+
+	env.engine.mu.Lock()
+	env.engine.failNext = true
+	env.engine.mu.Unlock()
+	status, body, raw, _ = env.gatewayRequest(t, map[string]any{
+		"model": "openai/gpt-5-codex", "input": "fail over the stream connection", "stream": true,
+	}, env.secret)
+	if status != http.StatusOK {
+		t.Fatalf("stream failover status=%d body=%s", status, raw)
+	}
+	if !strings.Contains(raw, "event: response.completed") {
+		t.Fatalf("unexpected stream failover body %s", raw)
+	}
+
+	env.engine.mu.Lock()
+	responses := env.engine.responses
+	streams := env.engine.streams
+	env.engine.mu.Unlock()
+	if responses != 2 {
+		t.Fatalf("non-stream attempts=%d, want 2", responses)
+	}
+	if streams != 2 {
+		t.Fatalf("stream attempts=%d, want 2", streams)
+	}
+	if body["object"] != nil {
+		t.Fatalf("stream response unexpectedly decoded as JSON: %v", body)
 	}
 }
 
@@ -670,6 +733,156 @@ func TestAdminCanPriceAndToggleSlashDelimitedModel(t *testing.T) {
 	}
 }
 
+func TestAdminModelsHideRoutesAfterLastPlatformChannelIsDeleted(t *testing.T) {
+	env := newTestEnv(t)
+	ensureTestAdmin(t, env.store, env.cfg)
+	admin := &testEnv{console: env.console, gateway: env.gateway, store: env.store, engine: env.engine, cfg: env.cfg, client: &http.Client{Jar: mustJar(t)}}
+	admin.login(t, env.cfg.AdminEmail, env.cfg.AdminPassword)
+
+	now := time.Now().UTC()
+	connections := []store.ProviderConnection{
+		{
+			ID: "con_qax_models_test", TenantID: admin.tenantID, UserID: admin.userID,
+			Scope: store.ConnectionScopePlatform, Provider: "qax", Label: "Qax",
+			AuthKind: "api_key", BaseURL: "https://qax.example/v1", Status: store.ConnectionActive,
+			Enabled: true, CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "con_qinhua_models_test", TenantID: admin.tenantID, UserID: admin.userID,
+			Scope: store.ConnectionScopePlatform, Provider: "qinhua", Label: "Qinhua",
+			AuthKind: "api_key", BaseURL: "https://qinhua.example/v1", Status: store.ConnectionActive,
+			Enabled: true, CreatedAt: now, UpdatedAt: now,
+		},
+	}
+	for index := range connections {
+		if err := env.store.CreateConnection(context.Background(), &connections[index]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := env.store.ReplaceConnectionModels(context.Background(), connections[0].ID, []string{"deepseek-v4-flash"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.ReplaceConnectionModels(context.Background(), connections[1].ID, []string{"deepseek-v4-flash"}, now); err != nil {
+		t.Fatal(err)
+	}
+	env.store.SeedModelRoutes(
+		store.ModelRoute{
+			PublicModelID: "qax/deepseek-v4-flash", Provider: "qax", UpstreamModelID: "deepseek-v4-flash",
+			DisplayName: "deepseek-v4-flash", Enabled: true, CreatedAt: now, UpdatedAt: now,
+		},
+		store.ModelRoute{
+			PublicModelID: "qinhua/deepseek-v4-flash", Provider: "qinhua", UpstreamModelID: "deepseek-v4-flash",
+			DisplayName: "deepseek-v4-flash", Enabled: true, CreatedAt: now, UpdatedAt: now,
+		},
+	)
+
+	modelIDs := func() map[string]bool {
+		t.Helper()
+		status, body, raw := admin.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/models", nil, nil)
+		if status != http.StatusOK {
+			t.Fatalf("list admin models status=%d body=%s", status, raw)
+		}
+		result := map[string]bool{}
+		items, _ := body["data"].([]any)
+		for _, item := range items {
+			model, _ := item.(map[string]any)
+			if id, ok := model["id"].(string); ok {
+				result[id] = true
+			}
+		}
+		return result
+	}
+
+	before := modelIDs()
+	if !before["qax/deepseek-v4-flash"] || !before["qinhua/deepseek-v4-flash"] {
+		t.Fatalf("expected both platform routes before deletion, got %v", before)
+	}
+
+	status, body, raw := admin.requestJSON(t, http.MethodDelete,
+		env.console.URL+"/api/v1/admin/platform-connections/"+connections[0].ID, nil, admin.mutationHeaders())
+	if status != http.StatusOK {
+		t.Fatalf("delete platform connection status=%d body=%v raw=%s", status, body, raw)
+	}
+
+	after := modelIDs()
+	if after["qax/deepseek-v4-flash"] {
+		t.Fatalf("qax route remained after its last platform connection was deleted: %v", after)
+	}
+	if !after["qinhua/deepseek-v4-flash"] {
+		t.Fatalf("qinhua route disappeared while its platform connection remains: %v", after)
+	}
+}
+
+func TestAdminHealthReportsServiceLatencyAndUpstreamReadiness(t *testing.T) {
+	env := newTestEnv(t)
+	ensureTestAdmin(t, env.store, env.cfg)
+	admin := &testEnv{console: env.console, gateway: env.gateway, store: env.store, engine: env.engine, cfg: env.cfg, client: &http.Client{Jar: mustJar(t)}}
+	admin.login(t, env.cfg.AdminEmail, env.cfg.AdminPassword)
+
+	now := time.Now().UTC()
+	verifiedAt := now.Add(-30 * time.Hour)
+	connectionID := ids.New("con_")
+	if err := env.store.CreateConnection(context.Background(), &store.ProviderConnection{
+		ID: connectionID, TenantID: admin.tenantID, UserID: admin.userID,
+		Scope: store.ConnectionScopePlatform, Provider: "openai", Label: "Primary relay",
+		AuthKind: "api_key", BaseURL: "https://api.openai.com/v1", Status: store.ConnectionNeedsAttention,
+		Enabled: true, RoutingPriority: 20, RoutingWeight: 3, LastVerifiedAt: &verifiedAt,
+		LastErrorClass: "provider_auth_failed", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.ReplaceConnectionModels(context.Background(), connectionID, []string{"gpt-5-codex"}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body, raw := admin.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/health", nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("admin health status=%d body=%s", status, raw)
+	}
+	if body["status"] != "degraded" || body["checked_at"] == nil {
+		t.Fatalf("unexpected degraded health response %v", body)
+	}
+	services, _ := body["services"].([]any)
+	if len(services) != 4 {
+		t.Fatalf("expected four service probes, got %v", body["services"])
+	}
+	for _, item := range services {
+		service, _ := item.(map[string]any)
+		if service["name"] == "" || service["status"] == "" {
+			t.Fatalf("invalid service probe %v", service)
+		}
+		if _, ok := service["latency_ms"].(float64); !ok {
+			t.Fatalf("service latency missing from %v", service)
+		}
+	}
+	upstreams, _ := body["upstreams"].([]any)
+	if len(upstreams) != 1 {
+		t.Fatalf("expected one upstream, got %v", body["upstreams"])
+	}
+	upstream, _ := upstreams[0].(map[string]any)
+	if upstream["id"] != connectionID || upstream["status"] != "action-needed" ||
+		upstream["model_count"] != float64(1) || upstream["last_error_class"] != "provider_auth_failed" ||
+		upstream["routing_priority"] != float64(20) || upstream["routing_weight"] != float64(3) {
+		t.Fatalf("unexpected upstream health %v", upstream)
+	}
+
+	if err := env.store.SetConnectionStatus(context.Background(), admin.tenantID, connectionID, store.ConnectionActive, true, &now, "", now); err != nil {
+		t.Fatal(err)
+	}
+	status, body, raw = admin.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/health", nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("healthy admin health status=%d body=%s", status, raw)
+	}
+	if body["status"] != "ok" {
+		t.Fatalf("expected healthy status after recovery, got %v", body)
+	}
+	upstreams, _ = body["upstreams"].([]any)
+	upstream, _ = upstreams[0].(map[string]any)
+	if upstream["status"] != "healthy" || upstream["last_error_class"] != nil {
+		t.Fatalf("upstream did not recover: %v", upstream)
+	}
+}
+
 func TestSyntropyIssueDeliveryCanBeRetried(t *testing.T) {
 	issues := &fakeSyntropyIssueReporter{
 		issueURL: "https://github.com/Ch3nYe/Syntropy/issues/73",
@@ -747,6 +960,55 @@ func TestAdminCanSuspendUserAndSessionsAreRevoked(t *testing.T) {
 	status, body, _, _ = env.gatewayRequest(t, map[string]any{"model": "openai/gpt-5-codex", "input": "after suspend"}, env.secret)
 	if status != http.StatusForbidden {
 		t.Fatalf("expected suspended 403, got %d %v", status, body)
+	}
+}
+
+func TestAdminCanGrantAndRevokePlatformAdminRole(t *testing.T) {
+	env := newTestEnv(t)
+	ensureTestAdmin(t, env.store, env.cfg)
+	admin := &testEnv{console: env.console, gateway: env.gateway, store: env.store, engine: env.engine, cfg: env.cfg, client: &http.Client{Jar: mustJar(t)}}
+	admin.login(t, env.cfg.AdminEmail, env.cfg.AdminPassword)
+
+	status, body, _ := env.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/users", nil, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("regular user admin access status=%d body=%v", status, body)
+	}
+
+	status, body, raw := admin.requestJSON(t, http.MethodPatch,
+		env.console.URL+"/api/v1/admin/users/"+env.userID+"/platform-admin",
+		map[string]any{"enabled": true}, admin.mutationHeaders())
+	if status != http.StatusOK || body["isPlatformAdmin"] != true {
+		t.Fatalf("grant platform admin status=%d body=%v raw=%s", status, body, raw)
+	}
+	target, err := env.store.GetUserByID(context.Background(), env.userID)
+	if err != nil || !target.IsPlatformAdmin {
+		t.Fatalf("platform admin role was not persisted: target=%+v err=%v", target, err)
+	}
+	status, body, _ = env.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/users", nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("promoted user admin access status=%d body=%v", status, body)
+	}
+
+	status, body, _ = admin.requestJSON(t, http.MethodPatch,
+		env.console.URL+"/api/v1/admin/users/"+admin.userID+"/platform-admin",
+		map[string]any{"enabled": false}, admin.mutationHeaders())
+	if status != http.StatusBadRequest {
+		t.Fatalf("self-demotion status=%d body=%v", status, body)
+	}
+	errorBody, _ := body["error"].(map[string]any)
+	if errorBody["code"] != "cannot_remove_own_admin" {
+		t.Fatalf("unexpected self-demotion response %v", body)
+	}
+
+	status, body, raw = admin.requestJSON(t, http.MethodPatch,
+		env.console.URL+"/api/v1/admin/users/"+env.userID+"/platform-admin",
+		map[string]any{"enabled": false}, admin.mutationHeaders())
+	if status != http.StatusOK || body["isPlatformAdmin"] != false {
+		t.Fatalf("revoke platform admin status=%d body=%v raw=%s", status, body, raw)
+	}
+	status, body, _ = env.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/users", nil, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("demoted user admin access status=%d body=%v", status, body)
 	}
 }
 
@@ -861,8 +1123,30 @@ func TestFeedbackLifecycleAdminLogsAndUserUsage(t *testing.T) {
 		t.Fatalf("expected one request log, got %v", body)
 	}
 	requestLog, _ := requestLogs[0].(map[string]any)
-	if requestLog["user_email"] != "owner@example.com" || requestLog["status_code"] != float64(200) {
+	if requestLog["user_email"] != "owner@example.com" || requestLog["status_code"] != float64(200) ||
+		requestLog["connection_id"] != env.connectionID {
 		t.Fatalf("unexpected request log %v", requestLog)
+	}
+
+	status, body, _ = admin.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/request-logs?range=24h&outcome=success&q=gpt-5", nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("filtered request logs status=%d body=%v", status, body)
+	}
+	requestLogs, _ = body["data"].([]any)
+	if len(requestLogs) != 1 || body["outcome"] != "success" {
+		t.Fatalf("unexpected filtered request logs %v", body)
+	}
+	status, body, _ = admin.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/request-logs?range=24h&outcome=errors", nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("error request logs status=%d body=%v", status, body)
+	}
+	requestLogs, _ = body["data"].([]any)
+	if len(requestLogs) != 0 {
+		t.Fatalf("expected no failed request logs, got %v", body)
+	}
+	status, _, _ = admin.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/request-logs?outcome=unsupported", nil, nil)
+	if status != http.StatusBadRequest {
+		t.Fatalf("invalid request log outcome status=%d", status)
 	}
 
 	status, body, _ = admin.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/admin/users", nil, nil)
@@ -883,5 +1167,198 @@ func TestFeedbackLifecycleAdminLogsAndUserUsage(t *testing.T) {
 	}
 	if !foundUsage {
 		t.Fatalf("expected user usage in admin user list, got %v", users)
+	}
+}
+
+func TestChatGPTDeviceLoginCreatesEncryptedConnectionAndGatewayRoute(t *testing.T) {
+	var upstreamAuthorization string
+	var upstreamAccountID string
+	var refreshCalls int
+	var recoveryRefreshCalls int
+	var responseCalls int
+	var upstream *httptest.Server
+	upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/accounts/deviceauth/usercode":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_auth_id": "device-auth-1", "user_code": "CODE-1234", "interval": 1,
+			})
+		case "/api/accounts/deviceauth/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"authorization_code": "authorization-code-1", "code_verifier": "verifier-1", "code_challenge": "challenge-1",
+			})
+		case "/oauth/token":
+			if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+				var payload map[string]string
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload["grant_type"] != "refresh_token" {
+					http.Error(w, "unexpected refresh payload", http.StatusBadRequest)
+					return
+				}
+				refreshCalls++
+				accessToken := "chatgpt-refreshed-token"
+				nextRefreshToken := "chatgpt-rotated-refresh"
+				if payload["refresh_reason"] == chatgpt.RefreshReasonRecovery {
+					if payload["refresh_token"] != "chatgpt-rotated-refresh" {
+						http.Error(w, "unexpected recovery refresh token", http.StatusBadRequest)
+						return
+					}
+					recoveryRefreshCalls++
+					accessToken = "chatgpt-recovery-token"
+					nextRefreshToken = "chatgpt-recovery-refresh"
+				} else if payload["refresh_reason"] != chatgpt.RefreshReasonProactive || payload["refresh_token"] != "chatgpt-refresh-token" {
+					http.Error(w, "unexpected proactive refresh payload", http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token": accessToken, "refresh_token": nextRefreshToken, "expires_in": 3600,
+				})
+				return
+			}
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if r.Form.Get("redirect_uri") != upstream.URL+"/deviceauth/callback" {
+				http.Error(w, "unexpected redirect URI", http.StatusBadRequest)
+				return
+			}
+			claims, _ := json.Marshal(map[string]any{
+				"email": "pro@example.com",
+				"https://api.openai.com/auth": map[string]any{
+					"chatgpt_account_id": "acct_pro", "chatgpt_plan_type": "pro",
+				},
+			})
+			idToken := "e30." + base64.RawURLEncoding.EncodeToString(claims) + ".sig"
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "chatgpt-access-token", "refresh_token": "chatgpt-refresh-token",
+				"id_token": idToken, "expires_in": 120,
+			})
+		case "/backend-api/codex/models":
+			upstreamAuthorization = r.Header.Get("Authorization")
+			upstreamAccountID = r.Header.Get("ChatGPT-Account-Id")
+			_ = json.NewEncoder(w).Encode(map[string]any{"models": []map[string]string{{"slug": "gpt-5.6-sol"}}})
+		case "/backend-api/codex/responses":
+			responseCalls++
+			if responseCalls == 1 {
+				http.Error(w, "expired access token", http.StatusUnauthorized)
+				return
+			}
+			upstreamAuthorization = r.Header.Get("Authorization")
+			upstreamAccountID = r.Header.Get("ChatGPT-Account-Id")
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_chatgpt\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.6-sol\",\"output\":[{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello from ChatGPT\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":4,\"output_tokens\":3,\"total_tokens\":7}}}\n\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	oauthConfig := chatgpt.OAuthConfig{
+		ClientID: "codex-device-client", DeviceCode: upstream.URL + "/api/accounts/deviceauth/usercode",
+		DeviceToken: upstream.URL + "/api/accounts/deviceauth/token", DeviceVerify: upstream.URL + "/codex/device",
+		DeviceRedirectURI: upstream.URL + "/deviceauth/callback", Token: upstream.URL + "/oauth/token",
+		HTTPClient: upstream.Client(),
+	}
+	chatGPTEngine := chatgpt.NewEngine(upstream.URL+"/backend-api", time.Minute)
+	env := newTestEnvBaseWithRuntime(t, nil, testRuntimeOptions{
+		ConnectionOptions: []connections.Option{
+			connections.WithChatGPTEngine(chatGPTEngine),
+			connections.WithChatGPTOAuth(oauthConfig),
+		},
+		GatewayOptions: []gateway.Option{
+			gateway.WithChatGPTEngine(chatGPTEngine),
+			gateway.WithChatGPTOAuth(oauthConfig),
+		},
+	}, consoleapi.WithChatGPTLoginOAuth(oauthConfig))
+	env.registerAndLogin(t, "chatgpt-owner@example.com")
+
+	status, body, raw := env.requestJSON(t, http.MethodPost, env.console.URL+"/api/v1/connections/chatgpt/device", nil, env.mutationHeaders())
+	if status != http.StatusCreated {
+		t.Fatalf("start ChatGPT login status=%d body=%s", status, raw)
+	}
+	loginID, _ := body["login_id"].(string)
+	if loginID == "" || body["user_code"] != "CODE-1234" || body["verification_uri"] != upstream.URL+"/codex/device" {
+		t.Fatalf("unexpected login challenge %v", body)
+	}
+	status, body, raw = env.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/connections/chatgpt/device/"+url.PathEscape(loginID), nil, nil)
+	if status != http.StatusOK || body["status"] != "complete" {
+		t.Fatalf("complete ChatGPT login status=%d body=%s", status, raw)
+	}
+	connection, _ := body["connection"].(map[string]any)
+	connectionID, _ := connection["id"].(string)
+	if connectionID == "" || connection["provider"] != chatgpt.AuthKind || connection["authKind"] != chatgpt.AuthKind {
+		t.Fatalf("unexpected ChatGPT connection %v", connection)
+	}
+	persisted, err := env.store.GetConnection(context.Background(), env.tenantID, connectionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted.AuthKind != chatgpt.AuthKind || len(persisted.EncryptedSecret) == 0 ||
+		strings.Contains(string(persisted.EncryptedSecret), "chatgpt-access-token") {
+		t.Fatalf("ChatGPT credentials were not encrypted at rest: %+v", persisted)
+	}
+
+	status, body, raw = env.requestJSON(t, http.MethodPost, env.console.URL+"/api/v1/connections/chatgpt/device", map[string]any{
+		"connection_id": connectionID,
+	}, env.mutationHeaders())
+	if status != http.StatusCreated {
+		t.Fatalf("start ChatGPT reauthorization status=%d body=%s", status, raw)
+	}
+	reauthLoginID, _ := body["login_id"].(string)
+	status, body, raw = env.requestJSON(t, http.MethodGet, env.console.URL+"/api/v1/connections/chatgpt/device/"+url.PathEscape(reauthLoginID), nil, nil)
+	if status != http.StatusOK || body["status"] != "complete" {
+		t.Fatalf("complete ChatGPT reauthorization status=%d body=%s", status, raw)
+	}
+	reauthorized, _ := body["connection"].(map[string]any)
+	if reauthorized["id"] != connectionID {
+		t.Fatalf("reauthorization replaced the connection: %v", reauthorized)
+	}
+
+	ensureTestAdmin(t, env.store, env.cfg)
+	admin := &testEnv{
+		console: env.console, gateway: env.gateway, store: env.store, engine: env.engine,
+		cfg: env.cfg, client: &http.Client{Jar: mustJar(t)},
+	}
+	admin.login(t, env.cfg.AdminEmail, env.cfg.AdminPassword)
+	status, body, raw = admin.requestJSON(t, http.MethodPost,
+		env.console.URL+"/api/v1/admin/platform-connections/chatgpt/device", nil, admin.mutationHeaders())
+	if status != http.StatusCreated {
+		t.Fatalf("start platform ChatGPT login status=%d body=%s", status, raw)
+	}
+	platformLoginID, _ := body["login_id"].(string)
+	status, body, raw = admin.requestJSON(t, http.MethodGet,
+		env.console.URL+"/api/v1/connections/chatgpt/device/"+url.PathEscape(platformLoginID), nil, nil)
+	if status != http.StatusOK || body["status"] != "complete" {
+		t.Fatalf("complete platform ChatGPT login status=%d body=%s", status, raw)
+	}
+	platformConnection, _ := body["connection"].(map[string]any)
+	platformConnectionID, _ := platformConnection["id"].(string)
+	persistedPlatform, err := env.store.GetConnection(context.Background(), admin.tenantID, platformConnectionID)
+	if err != nil || persistedPlatform.Scope != store.ConnectionScopePlatform {
+		t.Fatalf("platform ChatGPT connection was not persisted: %+v err=%v", persistedPlatform, err)
+	}
+
+	status, body, raw = env.requestJSON(t, http.MethodPost, env.console.URL+"/api/v1/access-keys", map[string]any{
+		"name": "ChatGPT Codex", "allowed_models": []string{"chatgpt/gpt-5.6-sol"},
+		"rpm_limit": 60, "concurrency_limit": 2,
+	}, env.mutationHeaders())
+	if status != http.StatusCreated {
+		t.Fatalf("create access key status=%d body=%s", status, raw)
+	}
+	accessKey, _ := body["secret"].(string)
+	status, body, raw, _ = env.gatewayRequest(t, map[string]any{
+		"model": "chatgpt/gpt-5.6-sol", "input": "Reply with hello", "stream": false,
+	}, accessKey)
+	if status != http.StatusOK {
+		t.Fatalf("ChatGPT gateway status=%d body=%s", status, raw)
+	}
+	if body["model"] != "chatgpt/gpt-5.6-sol" || !strings.Contains(raw, "hello from ChatGPT") {
+		t.Fatalf("unexpected ChatGPT gateway response %s", raw)
+	}
+	if refreshCalls != 2 || recoveryRefreshCalls != 1 || responseCalls != 2 {
+		t.Fatalf("refresh calls=%d recovery=%d response attempts=%d", refreshCalls, recoveryRefreshCalls, responseCalls)
+	}
+	if upstreamAuthorization != "Bearer chatgpt-recovery-token" || upstreamAccountID != "acct_pro" {
+		t.Fatalf("upstream auth=%q account=%q", upstreamAuthorization, upstreamAccountID)
 	}
 }

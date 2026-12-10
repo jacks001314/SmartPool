@@ -32,6 +32,7 @@ type Store struct {
 	grantByRefresh       map[string]string
 	audits               []store.AuditLog
 	feedback             map[string]store.Feedback
+	syntropyFeedback     map[string]store.SyntropyFeedback
 }
 
 func New() *Store {
@@ -54,6 +55,7 @@ func New() *Store {
 		desktopGrants:        map[string]store.DesktopGrant{},
 		grantByRefresh:       map[string]string{},
 		feedback:             map[string]store.Feedback{},
+		syntropyFeedback:     map[string]store.SyntropyFeedback{},
 	}
 }
 
@@ -229,6 +231,19 @@ func (s *Store) SetUserStatus(_ context.Context, userID, status string, at time.
 		return store.ErrNotFound
 	}
 	user.Status = status
+	user.UpdatedAt = at
+	s.users[userID] = user
+	return nil
+}
+
+func (s *Store) SetUserPlatformAdmin(_ context.Context, userID string, enabled bool, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.users[userID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	user.IsPlatformAdmin = enabled
 	user.UpdatedAt = at
 	s.users[userID] = user
 	return nil

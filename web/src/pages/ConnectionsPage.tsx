@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  Key,
   ArrowsClockwise,
   CopySimple,
   ShieldCheck,
@@ -38,7 +39,7 @@ import { api } from '../api'
 import { BASE_URL, providerLabel } from '../data'
 import type { ConnectionStatus, ModelConnection, ModelOption, Provider, ProviderTemplate } from '../types'
 
-const builtInProviders = new Set(['openai', 'deepseek'])
+const builtInProviders = new Set(['openai', 'deepseek', 'chatgpt'])
 const providerIDPattern = /^[a-z][a-z0-9._-]{0,47}$/
 
 export function ConnectionsPage({
@@ -391,6 +392,9 @@ function ConnectionFormDrawer({
   const [loading, setLoading] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState('')
+  const [chatgptLogin, setChatgptLogin] = useState<{ id: string; userCode: string; verificationUri: string; interval: number } | null>(null)
+  const [chatgptBusy, setChatgptBusy] = useState(false)
+  const [chatgptError, setChatgptError] = useState('')
 
   useEffect(() => {
     if (!open) return
@@ -410,6 +414,57 @@ function ConnectionFormDrawer({
     setFormError('')
   }, [open, connection])
 
+  async function startChatGPTLogin() {
+    setChatgptBusy(true)
+    setChatgptError('')
+    try {
+      const result = await api.startChatGPTLogin(connection?.authKind === 'chatgpt' ? connection.id : undefined)
+      setChatgptLogin({
+        id: result.login_id,
+        userCode: result.user_code,
+        verificationUri: result.verification_uri,
+        interval: Math.max(2, result.interval || 5),
+      })
+      window.open(result.verification_uri, '_blank', 'noopener,noreferrer')
+    } catch (err) {
+      setChatgptError(err instanceof Error ? err.message : '无法启动 ChatGPT 授权。')
+    } finally {
+      setChatgptBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!chatgptLogin || !open || provider !== 'chatgpt' || customProvider) return
+    let cancelled = false
+    let timer: number | undefined
+    const poll = async () => {
+      try {
+        const result = await api.chatGPTLoginStatus(chatgptLogin.id)
+        if (cancelled) return
+        if (result.status === 'complete' && result.connection) {
+          setChatgptLogin(null)
+          onSave(result.connection)
+          return
+        }
+        if (result.status === 'expired') {
+          setChatgptError('授权码已过期，请重新发起授权。')
+          setChatgptLogin(null)
+          return
+        }
+        timer = window.setTimeout(poll, chatgptLogin.interval * 1000)
+      } catch (err) {
+        if (cancelled) return
+        setChatgptError(err instanceof Error ? err.message : '等待 ChatGPT 授权失败。')
+        timer = window.setTimeout(poll, chatgptLogin.interval * 1000)
+      }
+    }
+    timer = window.setTimeout(poll, chatgptLogin.interval * 1000)
+    return () => {
+      cancelled = true
+      if (timer) window.clearTimeout(timer)
+    }
+  }, [chatgptLogin, open, provider, customProvider])
+
   function resetForProvider(nextProvider: Provider | 'custom') {
     if (nextProvider === 'custom') {
       setProvider('openai')
@@ -417,23 +472,33 @@ function ConnectionFormDrawer({
       setCustomProviderID('')
       setName('我的自定义上游')
       setBaseUrl('')
+      setChatgptLogin(null)
+      setChatgptError('')
       return
     }
+    setChatgptLogin(null)
+    setChatgptError('')
     setProvider(nextProvider)
     setCustomProvider(false)
     setCustomProviderID('')
-    setName(`我的 ${providerLabel(nextProvider)}`)
-    setBaseUrl(providerBaseURLs?.[nextProvider] ?? (nextProvider === 'openai' ? 'https://api.openai.com/v1' : 'https://api.deepseek.com/v1'))
+    setName(nextProvider === 'chatgpt' ? '我的 ChatGPT Pro' : `我的 ${providerLabel(nextProvider)}`)
+    setBaseUrl(nextProvider === 'chatgpt'
+      ? 'https://chatgpt.com/backend-api'
+      : providerBaseURLs?.[nextProvider] ?? (nextProvider === 'openai' ? 'https://api.openai.com/v1' : 'https://api.deepseek.com/v1'))
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
+    if (provider === 'chatgpt' && !customProvider && !connection) {
+      setFormError('请先完成 ChatGPT 账号授权，授权成功后会自动创建连接。')
+      return
+    }
     const nextErrors: Record<string, string> = {}
     if (!name.trim()) nextErrors.name = '请输入便于识别的连接名称。'
     if (customProvider && !providerIDPattern.test(customProviderID.trim().toLowerCase())) {
       nextErrors.provider = 'Provider ID 必须以小写字母开头，仅使用小写字母、数字、点、下划线和短横线。'
     }
-    if (!connection && apiKey.trim().length < 12) nextErrors.apiKey = '请输入有效的 Provider API Key。'
+    if (!connection && provider !== 'chatgpt' && apiKey.trim().length < 12) nextErrors.apiKey = '请输入有效的 Provider API Key。'
     if (connection && apiKey && apiKey.trim().length < 12) nextErrors.apiKey = '新的 API Key 格式不正确。'
     if (!/^https?:\/\//.test(baseUrl)) nextErrors.baseUrl = 'Base URL 必须使用 HTTP 或 HTTPS。'
     setErrors(nextErrors)
@@ -491,8 +556,9 @@ function ConnectionFormDrawer({
             type="submit"
             form="connection-form"
             loading={loading}
+            disabled={provider === 'chatgpt' && !customProvider && !connection}
           >
-            {loading ? '正在验证' : '验证并保存'}
+            {provider === 'chatgpt' && !customProvider && !connection ? '等待账号授权' : loading ? '正在验证' : '验证并保存'}
           </Button>
         </>
       }
@@ -517,6 +583,16 @@ function ConnectionFormDrawer({
             ))}
             <button
               type="button"
+              className={!customProvider && provider === 'chatgpt' ? 'is-selected' : undefined}
+              disabled={Boolean(connection)}
+              onClick={() => { resetForProvider('chatgpt'); setChatgptLogin(null); setChatgptError(''); window.setTimeout(() => void startChatGPTLogin(), 0) }}
+            >
+              <ProviderMark provider="chatgpt" size="lg" />
+              <span><strong>ChatGPT 账号</strong><small>Pro 订阅 OAuth</small></span>
+              {!customProvider && provider === 'chatgpt' && <CheckCircle size={18} weight="fill" />}
+            </button>
+            <button
+              type="button"
               className={customProvider ? 'is-selected' : undefined}
               disabled={Boolean(connection)}
               onClick={() => resetForProvider('custom')}
@@ -527,6 +603,30 @@ function ConnectionFormDrawer({
             </button>
           </div>
         </fieldset>
+
+        {provider === 'chatgpt' && !customProvider && (
+          <div className="inline-alert inline-alert--info" role="status">
+            <Key size={17} weight="duotone" aria-hidden="true" />
+            <div>
+              <strong>ChatGPT 账号登录</strong>
+              <p>
+                {connection
+                  ? '现有账号凭据需要更新时，可在这里重新完成 ChatGPT 授权，模型路由和连接设置会保留。'
+                  : '浏览器会打开 ChatGPT 授权页。登录后，本窗口会自动创建连接。'}
+              </p>
+              {chatgptLogin && (
+                <p className="mono">
+                  验证码：{chatgptLogin.userCode} ·{' '}
+                  <a href={chatgptLogin.verificationUri} target="_blank" rel="noreferrer">打开授权页面</a>
+                </p>
+              )}
+              {chatgptError && <p>{chatgptError}</p>}
+              <Button size="sm" onClick={() => void startChatGPTLogin()} loading={chatgptBusy}>
+                {connection ? '重新授权 ChatGPT' : '重新发起授权'}
+              </Button>
+            </div>
+          </div>
+        )}
 
         {customProvider && (
           <Field
@@ -557,24 +657,26 @@ function ConnectionFormDrawer({
           />
         </Field>
 
-        <Field
-          label="API Key"
-          htmlFor="connection-key"
-          error={errors.apiKey}
-          hint={connection ? '留空表示保留当前密钥。输入新值将立即轮换。' : '仅允许粘贴。保存后不会再次展示完整值。'}
-        >
-          <div className="input-with-action">
-            <TextInput
-              id="connection-key"
-              type="password"
-              autoComplete="off"
-              placeholder={connection ? '输入新 Key 以轮换' : 'sk-...'}
-              value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-            />
-            <span className="input-trailing-label">加密</span>
-          </div>
-        </Field>
+        {provider !== 'chatgpt' && !customProvider && (
+          <Field
+            label="API Key"
+            htmlFor="connection-key"
+            error={errors.apiKey}
+            hint={connection ? '留空表示保留当前密钥。输入新值将立即轮换。' : '仅允许粘贴。保存后不会再次展示完整值。'}
+          >
+            <div className="input-with-action">
+              <TextInput
+                id="connection-key"
+                type="password"
+                autoComplete="off"
+                placeholder={connection ? '输入新 Key 以轮换' : 'sk-...'}
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+              />
+              <span className="input-trailing-label">加密</span>
+            </div>
+          </Field>
+        )}
 
         <Field
           label="Base URL"
@@ -591,6 +693,7 @@ function ConnectionFormDrawer({
             spellCheck={false}
             value={baseUrl}
             onChange={(event) => setBaseUrl(event.target.value)}
+            disabled={provider === 'chatgpt' && !customProvider}
           />
         </Field>
 

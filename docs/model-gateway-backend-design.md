@@ -260,6 +260,7 @@ sk_syn_live_<random>
 - 连接验证会读取上游模型列表并写入 `connection_models`。请求按上游模型 ID 选择能提供该模型的连接。
 - Provider 字段当前表示协议适配器（`openai`、`deepseek`）。显示名称用于区分 OpenAI、OpenRouter、Groq、qax 等兼容服务。
 - 同一上游模型存在多条可用连接时，先确定能精确提供该模型的候选集合，再选择最高优先级分组，并在该分组内按 `routing_weight` 加权随机。未写入模型目录的历史连接只作为兼容候选。
+- 首个渠道返回上游认证失败、模型不存在、限流或 5xx 等可切换错误时，网关按优先级继续尝试候选连接，单次请求最多 3 个。400/422 等客户端请求错误直接返回，不重放；SSE 已开始输出后也不会中途重放。请求日志记录最终使用的连接。
 
 ### 4.6 connection_models
 
@@ -378,9 +379,13 @@ Bifrost 的模型目录会统一返回 `provider/model` 形式。网关在写入
 | `updated_at` | timestamptz | 最近处理时间 |
 | `resolved_at` | timestamptz | 最近一次标记已解决的时间 |
 
-反馈正文按纯文本保存和渲染。管理员列表通过用户与租户关联补全邮箱和显示名。用户用量由 `request_events` 最近 30 天按 `user_id` 聚合，不另建重复账本。
+`delivery_status`、`external_issue_number`、`external_issue_url` 和 `delivery_error` 保存 GitHub Issue 投递结果。反馈正文按纯文本保存和渲染。管理员列表通过用户与租户关联补全邮箱和显示名。用户用量由 `request_events` 最近 30 天按 `user_id` 聚合，不另建重复账本。
 
-### 4.14 其他表
+### 4.14 syntropy_feedback_events
+
+保存 Syntropy Master 通过 `POST /v1/feedback` 上传的已归一化运行时事件。`report_id` 是幂等键；租户、用户、访问密钥、事件来源、严重级别、错误码、消息、调用栈、关联 ID、版本、平台、技术属性、Master 信息和接收时间分别落列。`occurred_at` 来自发送方的 `occurred_at_ms`，`received_at` 由网关认证通过后生成。该表与 `feedback` 分离，因为前者是运行时遥测事件，后者是控制台提交并投递到 GitHub 的问题记录。
+
+### 4.15 其他表
 
 - `email_verification_tokens`
 - `password_reset_tokens`
@@ -718,7 +723,7 @@ POST /v1/responses
 | GET | `/access-keys/{id}/usage` | 单密钥用量 |
 | POST | `/feedback` | 当前用户提交反馈 |
 
-筛选参数统一使用 `from`、`to`、`provider`、`model`、`connection_id`、`access_key_id`、`status` 和分页 cursor。
+筛选参数统一使用 `from`、`to`、`range`、`outcome`、`q`、`provider`、`model`、`connection_id`、`access_key_id`、`status` 和分页 cursor。
 
 ### 7.8 管理员 API
 
@@ -734,10 +739,11 @@ POST /v1/responses
 | POST | `/admin/users/{id}/restore` | 恢复用户 |
 | GET | `/admin/models` | 平台模型 |
 | PATCH | `/admin/models/{id}` | 模型启停和元数据 |
-| GET | `/admin/health` | 服务健康与 24 小时平台统计 |
+| GET | `/admin/health` | 依赖探针延迟、平台渠道健康与 24 小时平台统计 |
 | GET | `/admin/feedback` | 反馈列表与处理统计 |
 | POST | `/admin/feedback/{id}/status` | 更新反馈状态和管理员备注 |
-| GET | `/admin/request-logs` | 全平台最近模型请求日志 |
+| GET | `/admin/syntropy-feedback` | Syntropy Master 上传的运行时反馈与统计 |
+| GET | `/admin/request-logs` | 全平台请求日志，支持时间范围、结果、Provider、关键词和最终渠道 |
 | GET | `/admin/audit` | 管理审计 |
 
 ## 8. 错误分类

@@ -53,13 +53,9 @@ func AvailableRoutes(ctx context.Context, st store.Store, tenantID, credentialSo
 		if !route.Enabled {
 			continue
 		}
-		for _, connection := range active {
-			if connection.Provider != route.Provider || !supports(discoveredByConnection[connection.ID], route.UpstreamModelID) {
-				continue
-			}
+		if ConnectionsSupportRoute(route, active, discoveredByConnection) {
 			result = append(result, route)
 			seen[route.PublicModelID] = struct{}{}
-			break
 		}
 	}
 
@@ -83,6 +79,17 @@ func AvailableRoutes(ctx context.Context, st store.Store, tenantID, credentialSo
 
 	sort.Slice(result, func(i, j int) bool { return result[i].PublicModelID < result[j].PublicModelID })
 	return result, nil
+}
+
+// ConnectionsSupportRoute reports whether any of the supplied connections
+// advertises the route's provider and upstream model.
+func ConnectionsSupportRoute(route store.ModelRoute, connections []store.ProviderConnection, discoveredByConnection map[string][]string) bool {
+	for _, connection := range connections {
+		if connection.Provider == route.Provider && supports(discoveredByConnection[connection.ID], route.UpstreamModelID) {
+			return true
+		}
+	}
+	return false
 }
 
 func supports(discovered []string, upstreamModelID string) bool {

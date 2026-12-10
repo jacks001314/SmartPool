@@ -42,6 +42,7 @@ import {
 } from './pages/AdminPages'
 import { ConnectionsPage, ConnectionDetailPage } from './pages/ConnectionsPage'
 import { OnboardingPage } from './pages/OnboardingPage'
+import { PublicSite } from './pages/PublicSite'
 import { ModelsPage } from './pages/ModelsPage'
 import { OverviewPage } from './pages/OverviewPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -77,7 +78,7 @@ const adminNav = [
   { path: '/admin/users', label: '用户', icon: UsersThree },
   { path: '/admin/usage', label: '用量', icon: ChartBar },
   { path: '/admin/models', label: '模型与渠道', icon: Cube },
-  { path: '/admin/feedback', label: 'Syntropy 问题', icon: ChatCircleDots },
+  { path: '/admin/feedback', label: 'Syntropy 反馈', icon: ChatCircleDots },
   { path: '/admin/health', label: '系统状态', icon: Pulse },
   { path: '/admin/audit', label: '日志中心', icon: ListMagnifyingGlass },
 ]
@@ -152,12 +153,12 @@ export default function App() {
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const toastIdRef = useRef(0)
   const pageTitles: Record<string, string> = {
-    '/login': '登录', '/register': '注册', '/verify-email': '验证邮箱',
+    '/': '产品首页', '/download': '下载', '/guide/install': '安装指南', '/models': '模型服务', '/login': '登录', '/register': '注册', '/verify-email': '验证邮箱',
     '/forgot-password': '找回密码', '/reset-password': '重设密码', '/authorize': '授权桌面应用',
     '/app/overview': '概览', '/app/onboarding': '首次接入', '/app/models': '可用模型', '/app/connections': '自由上游',
     '/app/access-keys': '访问密钥', '/app/usage': '用量与请求', '/app/settings': '设置',
     '/admin/users': '用户管理', '/admin/usage': '用量总览', '/admin/models': '模型与渠道',
-    '/admin/feedback': 'Syntropy 问题', '/admin/health': '系统状态', '/admin/audit': '日志中心',
+    '/admin/feedback': 'Syntropy 反馈', '/admin/health': '系统状态', '/admin/audit': '日志中心',
   }
   const documentTitle = path.startsWith('/app/connections/')
     ? '连接详情'
@@ -245,10 +246,6 @@ export default function App() {
       navigate('/login')
       return
     }
-    if (path === '/') {
-      navigate(session ? '/app/overview' : '/login')
-      return
-    }
     if (authMode && session) {
       navigate('/app/overview')
       return
@@ -300,6 +297,10 @@ export default function App() {
     }
   }, [loadWorkspace, notify, session?.user.externalAccessKeysEnabled])
 
+  const isPublicPage = path === '/' || path === '/download' || path === '/guide/install' || path === '/models'
+  if (isPublicPage) {
+    return <PublicSite path={path} navigate={navigate} signedIn={Boolean(session)} githubEnabled={githubOAuthEnabled} googleEnabled={googleOAuthEnabled} lanxinEnabled={lanxinOAuthEnabled} />
+  }
   if (!ready) {
     return <div className="auth-shell"><div className="auth-form-column"><div className="auth-card"><p>正在加载控制台…</p></div></div></div>
   }
@@ -339,7 +340,7 @@ export default function App() {
   return (
     <>
       <ConsoleShell path={path} navigate={navigate} theme={theme} setTheme={setTheme} session={session} onLogout={logout} connections={connections} accessKeys={accessKeys} environment={environment} syntropyIssuesEnabled={syntropyIssuesEnabled} onOpenFeedback={() => setFeedbackOpen(true)}>
-        {(path === '/' || path === '/app' || path === '/app/overview') && (
+        {(path === '/app' || path === '/app/overview') && (
           <OverviewPage connections={connections} accessKeys={accessKeys} externalAccessKeysEnabled={session?.user.externalAccessKeysEnabled ?? false} navigate={navigate} copied={notify} summary={summary} trend={trend} requests={requests} onRefresh={refreshWorkspace} />
         )}
         {path === '/app/onboarding' && <OnboardingPage connections={connections} models={models.filter((model) => model.sources?.includes('personal'))} providers={providers} setConnections={setConnections} setAccessKeys={setAccessKeys} setModels={setModels} navigate={navigate} notify={notify} />}
@@ -353,13 +354,13 @@ export default function App() {
         )}
         {path === '/app/usage' && <UsagePage models={models} notify={notify} />}
         {path === '/app/settings' && <SettingsPage theme={theme} setTheme={setTheme} notify={notify} session={session} onLogout={logout} onProfileUpdated={handleProfileUpdated} onOpenConnections={() => navigate('/app/connections')} />}
-        {path === '/admin/users' && <AdminUsersPage notify={notify} />}
+        {path === '/admin/users' && <AdminUsersPage notify={notify} currentUserId={session?.user.id ?? ''} />}
         {path === '/admin/usage' && <AdminUsagePage notify={notify} navigate={navigate} />}
         {path === '/admin/models' && <AdminModelsPage notify={notify} />}
         {path === '/admin/feedback' && <AdminFeedbackPage notify={notify} />}
-        {path === '/admin/health' && <AdminHealthPage notify={notify} />}
+        {path === '/admin/health' && <AdminHealthPage notify={notify} navigate={navigate} />}
         {path === '/admin/audit' && <AdminAuditPage notify={notify} />}
-        {!['/', '/app', '/app/overview', '/app/onboarding', '/app/models', '/app/connections', '/app/access-keys', '/app/usage', '/app/settings', '/admin/users', '/admin/usage', '/admin/models', '/admin/feedback', '/admin/health', '/admin/audit'].includes(path) && !path.startsWith('/app/connections/') && !path.startsWith('/app/access-keys/') && <NotFoundPage navigate={navigate} />}
+        {!['/app', '/app/overview', '/app/onboarding', '/app/models', '/app/connections', '/app/access-keys', '/app/usage', '/app/settings', '/admin/users', '/admin/usage', '/admin/models', '/admin/feedback', '/admin/health', '/admin/audit'].includes(path) && !path.startsWith('/app/connections/') && !path.startsWith('/app/access-keys/') && <NotFoundPage navigate={navigate} />}
       </ConsoleShell>
       {syntropyIssuesEnabled && <FeedbackComposer open={feedbackOpen} onClose={() => setFeedbackOpen(false)} notify={notify} />}
       <ToastHost toasts={toasts} onDismiss={dismissToast} />

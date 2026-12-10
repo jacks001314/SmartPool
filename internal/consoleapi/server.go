@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/syntropy/model-gateway/internal/accesskeys"
 	"github.com/syntropy/model-gateway/internal/apperr"
 	"github.com/syntropy/model-gateway/internal/auth"
+	"github.com/syntropy/model-gateway/internal/chatgpt"
 	"github.com/syntropy/model-gateway/internal/config"
 	"github.com/syntropy/model-gateway/internal/connections"
 	"github.com/syntropy/model-gateway/internal/desktauth"
@@ -40,6 +42,9 @@ type Server struct {
 	syntropyIssues syntropyissues.Reporter
 	logger         *slog.Logger
 	redisPing      func(context.Context) error
+	chatgptLogins  *chatGPTLoginStore
+	chatgptLoginMu sync.Mutex
+	chatgptOAuth   chatgpt.OAuthConfig
 	now            func() time.Time
 }
 
@@ -79,6 +84,12 @@ func WithSyntropyIssueReporter(reporter syntropyissues.Reporter) Option {
 	}
 }
 
+func WithChatGPTLoginOAuth(config chatgpt.OAuthConfig) Option {
+	return func(server *Server) {
+		server.chatgptOAuth = config
+	}
+}
+
 func New(cfg config.Config, st store.Store, authService *auth.Service, connectionService *connections.Service, keyService *accesskeys.Service, gatewayService *gateway.Service, logger *slog.Logger, redisPing func(context.Context) error, options ...Option) *Server {
 	desktopAuth, _ := desktauth.New(st, keyService, cfg.AccessKeyHMACSecret, desktauth.Config{
 		ConsoleOrigin: cfg.ConsoleOrigin, GatewayBaseURL: cfg.GatewayPublicURL,
@@ -88,7 +99,8 @@ func New(cfg config.Config, st store.Store, authService *auth.Service, connectio
 	server := &Server{
 		cfg: cfg, store: st, auth: authService, connections: connectionService, accessKeys: keyService,
 		deskAuth: desktopAuth, gateway: gatewayService, logger: logger, redisPing: redisPing,
-		now: func() time.Time { return time.Now().UTC() },
+		chatgptOAuth: chatgpt.DefaultOAuthConfig(),
+		now:          func() time.Time { return time.Now().UTC() },
 	}
 	if cfg.GitHubOAuthEnabled() {
 		server.githubOAuth = oauth.NewGitHub(oauth.GitHubConfig{
@@ -123,6 +135,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /readyz", s.handleReady)
 	mux.HandleFunc("GET /api/v1/public/config", s.handlePublicConfig)
+	mux.HandleFunc("GET /api/v1/public/models", s.handlePublicModels)
+	mux.HandleFunc("GET /api/v1/public/release", s.handlePublicRelease)
 	mux.HandleFunc("POST /api/v1/device-authorizations", s.handleDeviceAuthorizationStart)
 	mux.HandleFunc("POST /api/v1/oauth/token", s.handleOAuthToken)
 	mux.HandleFunc("POST /api/v1/oauth/refresh", s.handleOAuthRefresh)
@@ -155,6 +169,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/providers", s.protected(s.handleProviders, false))
 	mux.HandleFunc("GET /api/v1/connections", s.protected(s.handleListConnections, false))
 	mux.HandleFunc("POST /api/v1/connections", s.protected(s.handleCreateConnection, true))
+	mux.HandleFunc("POST /api/v1/connections/chatgpt/device", s.protected(s.handleChatGPTLoginStart, true))
+	mux.HandleFunc("GET /api/v1/connections/chatgpt/device/{id}", s.protected(s.handleChatGPTLoginStatus, false))
 	mux.HandleFunc("GET /api/v1/connections/{id}", s.protected(s.handleGetConnection, false))
 	mux.HandleFunc("PATCH /api/v1/connections/{id}", s.protected(s.handleUpdateConnection, true))
 	mux.HandleFunc("DELETE /api/v1/connections/{id}", s.protected(s.handleDeleteConnection, true))
@@ -183,10 +199,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/admin/users", s.admin(s.handleAdminUsers))
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/suspend", s.admin(s.handleAdminSuspendUser))
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/restore", s.admin(s.handleAdminRestoreUser))
+	mux.HandleFunc("PATCH /api/v1/admin/users/{id}/platform-admin", s.admin(s.handleAdminSetPlatformAdmin))
 	mux.HandleFunc("PATCH /api/v1/admin/users/{id}/external-access-keys", s.admin(s.handleAdminSetExternalAccessKeys))
 	mux.HandleFunc("GET /api/v1/admin/models", s.admin(s.handleAdminModels))
 	mux.HandleFunc("GET /api/v1/admin/platform-connections", s.admin(s.handleAdminPlatformConnections))
 	mux.HandleFunc("POST /api/v1/admin/platform-connections", s.admin(s.handleAdminCreatePlatformConnection))
+	mux.HandleFunc("POST /api/v1/admin/platform-connections/chatgpt/device", s.admin(s.handleAdminChatGPTLoginStart))
 	mux.HandleFunc("PATCH /api/v1/admin/platform-connections/{id}/routing", s.admin(s.handleAdminUpdatePlatformRouting))
 	mux.HandleFunc("POST /api/v1/admin/platform-connections/{id}/verify", s.admin(s.handleAdminVerifyPlatformConnection))
 	mux.HandleFunc("DELETE /api/v1/admin/platform-connections/{id}", s.admin(s.handleAdminDeletePlatformConnection))
@@ -195,6 +213,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/admin/feedback", s.admin(s.handleAdminFeedback))
 	mux.HandleFunc("POST /api/v1/admin/feedback/{id}/status", s.admin(s.handleAdminFeedbackStatus))
 	mux.HandleFunc("POST /api/v1/admin/feedback/{id}/retry", s.admin(s.handleAdminFeedbackRetry))
+	mux.HandleFunc("GET /api/v1/admin/syntropy-feedback", s.admin(s.handleAdminSyntropyFeedback))
 	mux.HandleFunc("GET /api/v1/admin/usage", s.admin(s.handleAdminUsage))
 	mux.HandleFunc("GET /api/v1/admin/request-logs", s.admin(s.handleAdminRequestLogs))
 	mux.HandleFunc("GET /api/v1/admin/audit", s.admin(s.handleAdminAudit))

@@ -136,6 +136,7 @@ export interface AdminRequestLog {
   user_id: string
   user_email: string
   access_key_name: string
+  connection_id: string
   provider: string
   public_model_id: string
   upstream_model_id: string
@@ -148,6 +149,54 @@ export interface AdminRequestLog {
   cost_micros: number
   first_token_ms?: number
   duration_ms?: number
+}
+
+export interface SyntropyFeedbackEvent {
+  report_id: string
+  schema_version: number
+  fingerprint: string
+  occurrence_count: number
+  event_id: string
+  tenant_id: string
+  tenant_name: string
+  user_id: string
+  user_email: string
+  user_display_name: string
+  access_key_id: string
+  access_key_name: string
+  source: string
+  kind: string
+  severity: 'info' | 'warning' | 'error' | 'fatal'
+  component?: string
+  error_code?: string
+  message?: string
+  stack?: string
+  route?: string
+  window_id?: string
+  node_id?: string
+  agent_id?: string
+  task_id?: string
+  thread_id?: string
+  trace_id?: string
+  app_version?: string
+  build_version?: string
+  platform?: string
+  architecture?: string
+  occurred_at: string
+  attributes?: Record<string, string>
+  master_id?: string
+  master_app_version?: string
+  master_platform?: string
+  master_architecture?: string
+  received_at: string
+}
+
+export interface SyntropyFeedbackStats {
+  total: number
+  last_24h: number
+  errors_24h: number
+  tests: number
+  last_received_at?: string
 }
 
 export interface AdminUsageUser {
@@ -188,6 +237,28 @@ export interface AdminAuditLog {
 export interface AdminServiceHealth {
   name: string
   status: string
+  latency_ms?: number
+}
+
+export interface AdminUpstreamHealth {
+  id: string
+  provider: ProviderTemplate['id']
+  name: string
+  status: 'healthy' | 'validating' | 'action-needed' | 'disabled'
+  enabled: boolean
+  routing_priority: number
+  routing_weight: number
+  model_count: number
+  last_verified_at?: string
+  last_error_class?: string
+}
+
+export interface AdminHealthResponse {
+  status: string
+  checked_at?: string
+  services: AdminServiceHealth[]
+  upstreams: AdminUpstreamHealth[]
+  stats: AdminStats
 }
 
 export interface LoginSessionInfo {
@@ -374,6 +445,14 @@ export const api = {
   getConnection: (id: string) => request<{ connection: ModelConnection }>(`/connections/${id}`),
   createConnection: (input: { provider: string; label: string; api_key: string; base_url: string }) =>
     request<{ connection: ModelConnection }>('/connections', { method: 'POST', body: input }),
+  startChatGPTLogin: (connectionId?: string) =>
+    request<{ login_id: string; user_code: string; verification_uri: string; interval: number; expires_at: string }>(
+      '/connections/chatgpt/device', { method: 'POST', body: connectionId ? { connection_id: connectionId } : undefined },
+    ),
+  chatGPTLoginStatus: (id: string) =>
+    request<{ status: 'pending' | 'complete' | 'expired'; connection?: ModelConnection; account?: { email: string; plan: string } }>(
+      `/connections/chatgpt/device/${encodeURIComponent(id)}`,
+    ),
   updateConnection: (id: string, input: { label?: string; base_url?: string; enabled?: boolean }) =>
     request<{ connection: ModelConnection }>(`/connections/${id}`, { method: 'PATCH', body: input }),
   deleteConnection: (id: string) => request<{ message: string }>(`/connections/${id}`, { method: 'DELETE' }),
@@ -432,6 +511,10 @@ export const api = {
       method: 'POST',
       body: input,
     }),
+  startAdminChatGPTLogin: () =>
+    request<{ login_id: string; user_code: string; verification_uri: string; interval: number; expires_at: string }>(
+      '/admin/platform-connections/chatgpt/device', { method: 'POST' },
+    ),
   adminVerifyPlatformConnection: (id: string) =>
     request<{ connection: ModelConnection }>(`/admin/platform-connections/${id}/verify`, {
       method: 'POST',
@@ -443,10 +526,27 @@ export const api = {
     }),
   adminDeletePlatformConnection: (id: string) =>
     request<{ message: string }>(`/admin/platform-connections/${id}`, { method: 'DELETE' }),
-  adminHealth: () => request<{ status: string; services: AdminServiceHealth[]; stats: AdminStats }>('/admin/health'),
+  adminHealth: () => request<AdminHealthResponse>('/admin/health'),
   adminAudit: () => request<{ data: AdminAuditLog[] }>('/admin/audit?limit=200'),
-  adminRequestLogs: () => request<{ data: AdminRequestLog[] }>('/admin/request-logs?limit=300'),
+  adminRequestLogs: (input?: {
+    outcome?: 'success' | 'errors' | 'rate_limited' | 'canceled'
+    range?: '24h' | '7d' | '30d' | '90d'
+    q?: string
+    limit?: number
+  }) => {
+    const params = new URLSearchParams({
+      range: input?.range ?? '30d',
+      limit: String(input?.limit ?? 500),
+    })
+    if (input?.outcome) params.set('outcome', input.outcome)
+    if (input?.q?.trim()) params.set('q', input.q.trim())
+    return request<{ data: AdminRequestLog[]; from: string; to: string; outcome: string; limit: number }>(
+      `/admin/request-logs?${params.toString()}`,
+    )
+  },
   adminFeedback: (status = '') => request<{ data: FeedbackItem[]; stats: AdminStats }>(`/admin/feedback?limit=300${status ? `&status=${encodeURIComponent(status)}` : ''}`),
+  adminSyntropyFeedback: () =>
+    request<{ data: SyntropyFeedbackEvent[]; stats: SyntropyFeedbackStats }>('/admin/syntropy-feedback?limit=300'),
   adminUpdateFeedback: (id: string, status: FeedbackStatus, adminNote: string) =>
     request<{ message: string }>(`/admin/feedback/${encodeURIComponent(id)}/status`, {
       method: 'POST',
@@ -460,6 +560,7 @@ export const api = {
     }),
   adminSuspendUser: (id: string) => request<{ message: string }>(`/admin/users/${id}/suspend`, { method: 'POST' }),
   adminRestoreUser: (id: string) => request<{ message: string }>(`/admin/users/${id}/restore`, { method: 'POST' }),
+  adminSetPlatformAdmin: (id: string, enabled: boolean) => request<{ message: string; isPlatformAdmin: boolean }>(`/admin/users/${id}/platform-admin`, { method: 'PATCH', body: { enabled } }),
   adminSetExternalAccessKeys: (id: string, enabled: boolean) => request<{ message: string }>(`/admin/users/${id}/external-access-keys`, { method: 'PATCH', body: { enabled } }),
   adminUpdateModel: (
     id: string,

@@ -22,6 +22,7 @@ import {
   type AdminRequestLog,
   type AdminServiceHealth,
   type AdminStats,
+  type AdminUpstreamHealth,
   type AdminUser,
 } from '../api'
 import {
@@ -44,6 +45,9 @@ import type { ModelConnection, ModelOption, Provider } from '../types'
 type Notify = (title: string, description?: string, tone?: 'success' | 'danger' | 'info') => void
 type AdminModel = ModelOption & { enabled: boolean; upstreamId: string }
 type ModelPricingDraft = { input: string; output: string; cachedInput: string }
+type HealthAttentionItem = { id: string; tone: 'danger' | 'warning' | 'info'; title: string; detail: string }
+type RequestOutcomeFilter = 'all' | 'success' | 'errors' | 'rate_limited' | 'canceled'
+type RequestRange = '24h' | '7d' | '30d' | '90d'
 const platformProviderIDPattern = /^[a-z][a-z0-9._-]{0,47}$/
 
 function platformChannelServesModel(channel: ModelConnection, model: AdminModel) {
@@ -202,12 +206,13 @@ function AdminModelPricingEditor({
 
 const emptyStats = emptyAdminStats
 
-export function AdminUsersPage({ notify }: { notify: Notify }) {
+export function AdminUsersPage({ notify, currentUserId }: { notify: Notify; currentUserId: string }) {
   const [search, setSearch] = useState('')
   const [users, setUsers] = useState<AdminUser[]>([])
   const [stats, setStats] = useState<AdminStats>(emptyStats)
   const [loading, setLoading] = useState(true)
   const [busyUser, setBusyUser] = useState<string | null>(null)
+  const [roleChange, setRoleChange] = useState<{ user: AdminUser; enabled: boolean } | null>(null)
 
   async function load(query = search) {
     setLoading(true)
@@ -260,6 +265,26 @@ export function AdminUsersPage({ notify }: { notify: Notify }) {
       )
     } catch (err) {
       notify('访问密钥权限更新失败', err instanceof Error ? err.message : '请稍后重试。', 'danger')
+    } finally {
+      setBusyUser(null)
+    }
+  }
+
+  async function changePlatformAdmin() {
+    if (!roleChange) return
+    const { user, enabled } = roleChange
+    setBusyUser(user.id)
+    try {
+      await api.adminSetPlatformAdmin(user.id, enabled)
+      await load(search)
+      setRoleChange(null)
+      notify(
+        enabled ? '已设为平台管理员' : '已移除管理员权限',
+        `${user.displayName || user.email} 将${enabled ? '可以访问管理控制台。' : '恢复为普通用户权限。'}`,
+        enabled ? 'success' : 'info',
+      )
+    } catch (err) {
+      notify('管理员权限更新失败', err instanceof Error ? err.message : '请稍后重试。', 'danger')
     } finally {
       setBusyUser(null)
     }
@@ -327,12 +352,30 @@ export function AdminUsersPage({ notify }: { notify: Notify }) {
                         <div className="user-account-state">
                           <UserStatus status={user.status} />
                           <span className="tag">{user.isPlatformAdmin ? '平台管理员' : '用户'}</span>
-                          <Switch
-                            checked={user.externalAccessKeysEnabled}
-                            disabled={busyUser === user.id || user.status === 'deleted'}
-                            label="允许外部访问密钥"
-                            onChange={() => void toggleExternalAccessKeys(user)}
-                          />
+                          <div className="user-permission-controls">
+                            <div className="user-permission-row">
+                              <span>管理员权限</span>
+                              <Switch
+                                checked={user.isPlatformAdmin}
+                                disabled={
+                                  busyUser === user.id ||
+                                  user.id === currentUserId ||
+                                  user.status !== 'active'
+                                }
+                                label={`${user.isPlatformAdmin ? '移除' : '授予'} ${user.displayName || user.email} 的管理员权限`}
+                                onChange={(enabled) => setRoleChange({ user, enabled })}
+                              />
+                            </div>
+                            <div className="user-permission-row">
+                              <span>外部密钥</span>
+                              <Switch
+                                checked={user.externalAccessKeysEnabled}
+                                disabled={busyUser === user.id || user.status === 'deleted'}
+                                label="允许外部访问密钥"
+                                onChange={() => void toggleExternalAccessKeys(user)}
+                              />
+                            </div>
+                          </div>
                         </div>
                       </td>
                       <td data-label="30 天请求">
@@ -378,6 +421,34 @@ export function AdminUsersPage({ notify }: { notify: Notify }) {
           </div>
         )}
       </Card>
+      <Modal
+        open={roleChange !== null}
+        title={roleChange?.enabled ? '授予管理员权限' : '移除管理员权限'}
+        description={roleChange ? `${roleChange.user.displayName || roleChange.user.email} · ${roleChange.user.email}` : ''}
+        onClose={() => {
+          if (!busyUser) setRoleChange(null)
+        }}
+        footer={
+          <>
+            <Button variant="ghost" disabled={Boolean(busyUser)} onClick={() => setRoleChange(null)}>
+              取消
+            </Button>
+            <Button
+              variant={roleChange?.enabled ? 'primary' : 'danger'}
+              loading={Boolean(busyUser)}
+              onClick={() => void changePlatformAdmin()}
+            >
+              {roleChange?.enabled ? '确认授予' : '确认移除'}
+            </Button>
+          </>
+        }
+      >
+        <p className="field-hint">
+          {roleChange?.enabled
+            ? '该用户将可以访问用户、用量、模型渠道、反馈、系统状态和日志管理页面。'
+            : '该用户将立即失去全部平台管理权限，普通工作区数据不会受影响。'}
+        </p>
+      </Modal>
     </div>
   )
 }
@@ -390,6 +461,10 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
   const [creatingChannel, setCreatingChannel] = useState(false)
   const [customChannelProvider, setCustomChannelProvider] = useState(false)
   const [channelModalOpen, setChannelModalOpen] = useState(false)
+  const [chatgptLogin, setChatgptLogin] = useState<{ id: string; userCode: string; verificationUri: string; interval: number } | null>(null)
+  const [chatgptBusy, setChatgptBusy] = useState(false)
+  const [chatgptError, setChatgptError] = useState('')
+  const [chatgptReauthID, setChatgptReauthID] = useState<string | null>(null)
   const [routingChannel, setRoutingChannel] = useState<ModelConnection | null>(null)
   const [routingDraft, setRoutingDraft] = useState({ priority: '0', weight: '1' })
   const [savingRouting, setSavingRouting] = useState(false)
@@ -424,6 +499,41 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
   }
 
   useEffect(() => { void load() }, [])
+
+  useEffect(() => {
+    if (!channelModalOpen || !chatgptLogin) return
+    let cancelled = false
+    let timer: number | undefined
+    const poll = async () => {
+      try {
+        const result = await api.chatGPTLoginStatus(chatgptLogin.id)
+        if (cancelled) return
+        if (result.status === 'complete' && result.connection) {
+          setChatgptLogin(null)
+          setChatgptReauthID(null)
+          setChannelModalOpen(false)
+          await load()
+          notify(chatgptReauthID ? 'ChatGPT 平台渠道已重新授权' : 'ChatGPT 平台渠道已接入', result.connection.name)
+          return
+        }
+        if (result.status === 'expired') {
+          setChatgptLogin(null)
+          setChatgptError('授权码已过期，请重新发起授权。')
+          return
+        }
+        timer = window.setTimeout(poll, chatgptLogin.interval * 1000)
+      } catch (err) {
+        if (cancelled) return
+        setChatgptError(err instanceof Error ? err.message : '等待 ChatGPT 授权失败。')
+        timer = window.setTimeout(poll, chatgptLogin.interval * 1000)
+      }
+    }
+    timer = window.setTimeout(poll, chatgptLogin.interval * 1000)
+    return () => {
+      cancelled = true
+      if (timer) window.clearTimeout(timer)
+    }
+  }, [channelModalOpen, chatgptLogin, chatgptReauthID])
 
   const filteredModels = useMemo(() => {
     const query = modelSearch.trim().toLowerCase()
@@ -462,6 +572,9 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
 
   function openChannelModal() {
     setCustomChannelProvider(false)
+    setChatgptLogin(null)
+    setChatgptError('')
+    setChatgptReauthID(null)
     setChannelForm({
       provider: 'deepseek',
       label: '平台 DeepSeek',
@@ -471,6 +584,42 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
       weight: '1',
     })
     setChannelModalOpen(true)
+  }
+
+  async function startChatGPTChannelLogin(connectionID?: string) {
+    setChatgptBusy(true)
+    setChatgptError('')
+    try {
+      const result = connectionID ? await api.startChatGPTLogin(connectionID) : await api.startAdminChatGPTLogin()
+      setChatgptLogin({
+        id: result.login_id,
+        userCode: result.user_code,
+        verificationUri: result.verification_uri,
+        interval: Math.max(2, result.interval || 5),
+      })
+      window.open(result.verification_uri, '_blank', 'noopener,noreferrer')
+    } catch (err) {
+      setChatgptError(err instanceof Error ? err.message : '无法启动 ChatGPT 授权。')
+    } finally {
+      setChatgptBusy(false)
+    }
+  }
+
+  function reauthorizePlatformChannel(channel: ModelConnection) {
+    setCustomChannelProvider(false)
+    setChatgptLogin(null)
+    setChatgptError('')
+    setChatgptReauthID(channel.id)
+    setChannelForm({
+      provider: 'chatgpt',
+      label: channel.name,
+      base_url: 'https://chatgpt.com/backend-api',
+      api_key: '',
+      priority: String(channel.routingPriority ?? 0),
+      weight: String(channel.routingWeight ?? 1),
+    })
+    setChannelModalOpen(true)
+    void startChatGPTChannelLogin(channel.id)
   }
 
   async function createPlatformChannel() {
@@ -649,6 +798,14 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
                   <Button
                     size="sm"
                     variant="ghost"
+                    disabled={channel.authKind !== 'chatgpt' || busyChannel === channel.id}
+                    onClick={() => reauthorizePlatformChannel(channel)}
+                  >
+                    重新授权
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
                     loading={busyChannel === channel.id}
                     onClick={() => void verifyPlatformChannel(channel)}
                   >
@@ -820,8 +977,13 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
         footer={
           <>
             <Button onClick={() => setChannelModalOpen(false)} disabled={creatingChannel}>取消</Button>
-            <Button variant="primary" loading={creatingChannel} onClick={() => void createPlatformChannel()}>
-              验证并添加
+            <Button
+              variant="primary"
+              loading={customChannelProvider ? creatingChannel : channelForm.provider === 'chatgpt' ? chatgptBusy : creatingChannel}
+              disabled={channelForm.provider === 'chatgpt' && Boolean(chatgptLogin)}
+              onClick={() => void (channelForm.provider === 'chatgpt' ? startChatGPTChannelLogin(chatgptReauthID ?? undefined) : createPlatformChannel())}
+            >
+              {channelForm.provider === 'chatgpt' ? (chatgptLogin ? '等待账号授权' : '授权并添加') : '验证并添加'}
             </Button>
           </>
         }
@@ -835,6 +997,9 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
                 const selected = event.target.value
                 if (selected === '__custom__') {
                   setCustomChannelProvider(true)
+                  setChatgptLogin(null)
+                  setChatgptError('')
+                  setChatgptReauthID(null)
                   setChannelForm((current) => ({
                     ...current,
                     provider: '',
@@ -845,18 +1010,23 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
                 }
                 const provider = selected as Provider
                 setCustomChannelProvider(false)
+                setChatgptLogin(null)
+                setChatgptError('')
+                setChatgptReauthID(null)
                 setChannelForm((current) => ({
                   ...current,
                   provider,
-                  label: provider === 'deepseek' ? '平台 DeepSeek' : '平台 OpenAI',
+                  label: provider === 'deepseek' ? '平台 DeepSeek' : provider === 'chatgpt' ? '平台 ChatGPT 订阅' : '平台 OpenAI',
                   base_url: provider === 'deepseek'
                     ? 'https://api.deepseek.com/v1'
-                    : 'https://api.openai.com/v1',
+                    : provider === 'chatgpt' ? 'https://chatgpt.com/backend-api' : 'https://api.openai.com/v1',
+                  api_key: '',
                 }))
               }}
             >
               <option value="deepseek">DeepSeek</option>
               <option value="openai">OpenAI</option>
+              <option value="chatgpt">ChatGPT 订阅账号</option>
               <option value="__custom__">自定义 OpenAI 兼容上游</option>
             </Select>
           </Field>
@@ -886,16 +1056,33 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
               spellCheck={false}
             />
           </Field>
-          <Field label="API Key" htmlFor="platform-api-key">
-            <TextInput
-              id="platform-api-key"
-              type="password"
-              autoComplete="off"
-              placeholder="sk-…"
-              value={channelForm.api_key}
-              onChange={(event) => setChannelForm((current) => ({ ...current, api_key: event.target.value }))}
-            />
-          </Field>
+          {channelForm.provider === 'chatgpt' ? (
+            <div className="inline-alert inline-alert--info" role="status">
+              <ShieldCheck size={17} weight="duotone" aria-hidden="true" />
+              <div>
+                <strong>ChatGPT 账号授权</strong>
+                <p>浏览器会打开 ChatGPT 授权页。授权完成后会创建平台渠道，该账号的上游额度由所有使用此渠道的请求共享。</p>
+                {chatgptLogin && (
+                  <p className="mono">
+                    验证码：{chatgptLogin.userCode} ·{' '}
+                    <a href={chatgptLogin.verificationUri} target="_blank" rel="noreferrer">打开授权页面</a>
+                  </p>
+                )}
+                {chatgptError && <p>{chatgptError}</p>}
+              </div>
+            </div>
+          ) : (
+            <Field label="API Key" htmlFor="platform-api-key">
+              <TextInput
+                id="platform-api-key"
+                type="password"
+                autoComplete="off"
+                placeholder="sk-…"
+                value={channelForm.api_key}
+                onChange={(event) => setChannelForm((current) => ({ ...current, api_key: event.target.value }))}
+              />
+            </Field>
+          )}
           <Field label="路由优先级" htmlFor="platform-priority" hint="0–1000，数字越大越优先">
             <TextInput
               id="platform-priority"
@@ -983,21 +1170,31 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
   )
 }
 
-export function AdminHealthPage({ notify }: { notify: Notify }) {
+export function AdminHealthPage({
+  notify,
+  navigate,
+}: {
+  notify: Notify
+  navigate: (path: string) => void
+}) {
   const [services, setServices] = useState<AdminServiceHealth[]>([])
+  const [upstreams, setUpstreams] = useState<AdminUpstreamHealth[]>([])
   const [stats, setStats] = useState<AdminStats>(emptyStats)
   const [status, setStatus] = useState('unknown')
   const [loading, setLoading] = useState(true)
+  const [checkingAll, setCheckingAll] = useState(false)
+  const [verifyingUpstream, setVerifyingUpstream] = useState<string | null>(null)
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
 
   async function load() {
     setLoading(true)
     try {
       const result = await api.adminHealth()
-      setServices(result.services)
+      setServices(result.services ?? [])
+      setUpstreams(result.upstreams ?? [])
       setStats(result.stats ?? emptyStats)
       setStatus(result.status)
-      setUpdatedAt(new Date())
+      setUpdatedAt(result.checked_at ? new Date(result.checked_at) : new Date())
     } catch (err) {
       setStatus('unavailable')
       notify('系统状态读取失败', err instanceof Error ? err.message : '控制面 API 无法访问。', 'danger')
@@ -1008,35 +1205,239 @@ export function AdminHealthPage({ notify }: { notify: Notify }) {
 
   useEffect(() => { void load() }, [])
 
-  const serviceCards = [{ name: 'Console API', status: status === 'unavailable' ? 'unavailable' : 'operational' }, ...services]
+  const serviceCards: AdminServiceHealth[] = [
+    { name: 'Console API', status: status === 'unavailable' ? 'unavailable' : 'operational' },
+    ...services,
+  ]
+  const operationalServices = serviceCards.filter((service) => service.status === 'operational').length
+  const healthyUpstreams = upstreams.filter((upstream) => upstream.enabled && upstream.status === 'healthy').length
   const successRate = stats.requests_24h ? Math.round((stats.successes_24h / stats.requests_24h) * 100) : 0
   const errorRate = stats.requests_24h ? Math.round((stats.errors_24h / stats.requests_24h) * 100) : 0
   const totalTokens = stats.input_tokens_24h + stats.output_tokens_24h
+  const statusCopy = healthStatusCopy(status)
+
+  const attentionItems = useMemo(() => {
+    const items: HealthAttentionItem[] = []
+    const now = Date.now()
+    for (const service of services) {
+      if (service.status === 'unavailable') {
+        items.push({
+          id: `service-${service.name}`,
+          tone: 'danger',
+          title: `${service.name} 不可用`,
+          detail: '依赖探针失败，相关能力可能暂时不可用。',
+        })
+      } else if (service.status === 'not_configured') {
+        items.push({
+          id: `service-${service.name}`,
+          tone: 'warning',
+          title: `${service.name} 尚未配置`,
+          detail: '依赖未接入，对应的限流或服务能力可能未生效。',
+        })
+      }
+    }
+    for (const upstream of upstreams) {
+      if (!upstream.enabled || upstream.status === 'disabled') continue
+      if (upstream.status === 'action-needed') {
+        items.push({
+          id: `upstream-${upstream.id}`,
+          tone: 'danger',
+          title: `${upstream.name} 验证未通过`,
+          detail: upstream.last_error_class
+            ? `${providerLabel(upstream.provider)} · ${providerErrorLabel(upstream.last_error_class)}`
+            : '请检查上游地址和凭据，然后重新验证。',
+        })
+        continue
+      }
+      if (!upstream.last_verified_at) {
+        items.push({
+          id: `verified-${upstream.id}`,
+          tone: 'warning',
+          title: `${upstream.name} 尚未验证`,
+          detail: '该渠道没有可用的最近验证记录。',
+        })
+        continue
+      }
+      const verifiedAt = new Date(upstream.last_verified_at).getTime()
+      if (Number.isFinite(verifiedAt) && now - verifiedAt > 24 * 60 * 60 * 1000) {
+        items.push({
+          id: `verified-${upstream.id}`,
+          tone: 'warning',
+          title: `${upstream.name} 超过 24 小时未验证`,
+          detail: '建议重新验证凭据与模型目录，确认渠道仍然可用。',
+        })
+      }
+    }
+    if (stats.requests_24h >= 10 && successRate < 95) {
+      items.push({
+        id: 'request-success-rate',
+        tone: successRate < 80 ? 'danger' : 'warning',
+        title: '24 小时成功率低于 95%',
+        detail: `当前 ${successRate}% · ${formatNumber(stats.errors_24h)} 个错误请求。`,
+      })
+    }
+    if (upstreams.length === 0) {
+      items.push({
+        id: 'no-upstreams',
+        tone: 'info',
+        title: '尚未配置平台渠道',
+        detail: '平台模型暂时无法通过公共渠道对外提供服务。',
+      })
+    }
+    return items
+  }, [services, stats.errors_24h, stats.requests_24h, successRate, upstreams])
+
+  async function verifyUpstream(upstream: AdminUpstreamHealth) {
+    if (!upstream.enabled || upstream.status === 'disabled') return
+    setVerifyingUpstream(upstream.id)
+    try {
+      await api.adminVerifyPlatformConnection(upstream.id)
+      await load()
+      notify('渠道验证成功', `${upstream.name} 的凭据和模型目录可正常读取。`)
+    } catch (err) {
+      await load()
+      notify('渠道验证失败', err instanceof Error ? err.message : '请检查上游地址和凭据。', 'danger')
+    } finally {
+      setVerifyingUpstream(null)
+    }
+  }
+
+  async function verifyAllUpstreams() {
+    const verifiable = upstreams.filter((upstream) => upstream.enabled && upstream.status !== 'disabled')
+    if (verifiable.length === 0) {
+      notify('没有可检测的渠道', '请先启用平台渠道，再执行健康检查。', 'info')
+      return
+    }
+    setCheckingAll(true)
+    let succeeded = 0
+    let failed = 0
+    for (const upstream of verifiable) {
+      setVerifyingUpstream(upstream.id)
+      try {
+        await api.adminVerifyPlatformConnection(upstream.id)
+        succeeded++
+      } catch {
+        failed++
+      }
+    }
+    setVerifyingUpstream(null)
+    await load()
+    setCheckingAll(false)
+    if (failed === 0) {
+      notify('渠道健康检查完成', `${succeeded} 个渠道均验证通过。`)
+    } else {
+      notify('渠道健康检查完成', `${succeeded} 个通过，${failed} 个需要处理。`, failed === verifiable.length ? 'danger' : 'info')
+    }
+  }
+
   return (
     <div className="page-stack">
-      <PageHeader title="系统状态" description="查看服务可用性与最近 24 小时的模型调用概况。" actions={<Button variant="secondary" icon={ArrowClockwise} loading={loading} onClick={() => void load()}>刷新</Button>} />
-      <div className={`system-banner system-banner--${status}`}>
-        <div>
-          <StatusDot tone={status === 'ok' ? 'success' : status === 'degraded' ? 'warning' : 'danger'}>
-            {status === 'ok' ? '核心服务运行正常' : status === 'degraded' ? '部分依赖不可用' : '状态不可用'}
-          </StatusDot>
+      <PageHeader
+        title="系统状态"
+        description="核对核心依赖、平台渠道与最近 24 小时调用质量，并从异常直接进入复核。"
+        actions={
+          <>
+            <Button variant="secondary" icon={ArrowClockwise} loading={loading} onClick={() => void load()}>
+              刷新
+            </Button>
+            <Button
+              variant="primary"
+              icon={Pulse}
+              loading={checkingAll}
+              disabled={!upstreams.some((upstream) => upstream.enabled && upstream.status !== 'disabled') || verifyingUpstream !== null}
+              onClick={() => void verifyAllUpstreams()}
+            >
+              检查全部渠道
+            </Button>
+          </>
+        }
+      />
+
+      <section className={`health-hero health-hero--${status}`} aria-label="系统运行概况">
+        <div className="health-hero-main">
+          <span className="health-hero-icon">{status === 'ok' ? <CheckCircle size={25} weight="duotone" /> : <Pulse size={25} weight="duotone" />}</span>
+          <div>
+            <span className="page-eyebrow">运行态势</span>
+            <h2>{statusCopy.title}</h2>
+            <p>{statusCopy.description}</p>
+          </div>
         </div>
-        <span>{updatedAt ? `最后更新 ${updatedAt.toLocaleTimeString('zh-CN', { hour12: false })}` : '尚未读取'}</span>
-      </div>
-      <section className="service-grid">
-        {serviceCards.map((service) => {
-          const operational = service.status === 'operational'
-          const icon = service.name.includes('PostgreSQL') ? Database : service.name.includes('Redis') ? HardDrives : service.name.includes('Bifrost') ? ShieldCheck : Pulse
-          const Icon = icon
-          return (
-            <Card className="service-card" key={service.name}>
-              <span className={`service-icon service-icon--${operational ? 'success' : 'warning'}`}><Icon size={21} weight="duotone" /></span>
-              <div><span>{service.name}</span><strong>{operational ? '运行正常' : service.status === 'not_configured' ? '未配置' : '不可用'}</strong><small>{service.status}</small></div>
-              {operational ? <CheckCircle size={18} weight="fill" className="text-success" /> : <Warning size={18} weight="fill" className="text-warning" />}
-            </Card>
-          )
-        })}
+        <div className="health-hero-stats">
+          <div><span>服务探针</span><strong>{operationalServices}<small> / {serviceCards.length}</small></strong><small>运行正常</small></div>
+          <div><span>平台渠道</span><strong>{healthyUpstreams}<small> / {upstreams.length}</small></strong><small>健康可用</small></div>
+          <div><span>24h 成功率</span><strong>{stats.requests_24h ? `${successRate}%` : '—'}</strong><small>{stats.errors_24h ? `${errorRate}% 错误` : '暂无错误'}</small></div>
+          <div><span>待关注</span><strong className={attentionItems.length ? 'text-warning' : 'text-success'}>{attentionItems.length}</strong><small>{attentionItems.length ? '项异常或提醒' : '状态稳定'}</small></div>
+        </div>
+        <div className="health-hero-foot">
+          <StatusDot tone={status === 'ok' ? 'success' : status === 'degraded' ? 'warning' : 'danger'}>
+            {status === 'unknown' ? '等待首次检查' : status === 'unavailable' ? '控制面不可访问' : `Health API · ${status}`}
+          </StatusDot>
+          <span>{updatedAt ? `检查于 ${updatedAt.toLocaleString('zh-CN', { hour12: false })}` : '尚未完成检查'}</span>
+        </div>
       </section>
+
+      <div className="health-ops-grid">
+        <Card className="health-ops-card">
+          <div className="card-heading-row health-panel-heading">
+            <div>
+              <h2>核心服务</h2>
+              <p>每次刷新都会执行依赖探针，并记录本轮响应时间。</p>
+            </div>
+            <StatusDot tone={operationalServices === serviceCards.length ? 'success' : 'warning'}>
+              {operationalServices} / {serviceCards.length} 正常
+            </StatusDot>
+          </div>
+          <div className="health-service-list">
+            {serviceCards.map((service) => {
+              const operational = service.status === 'operational'
+              const Icon = service.name.includes('PostgreSQL') ? Database : service.name.includes('Redis') ? HardDrives : service.name.includes('Bifrost') ? ShieldCheck : service.name.includes('注册表') ? ListMagnifyingGlass : Pulse
+              return (
+                <div className="health-service-row" key={service.name}>
+                  <span className={`service-icon service-icon--${operational ? 'success' : service.status === 'not_configured' ? 'warning' : 'danger'}`}>
+                    <Icon size={19} weight="duotone" />
+                  </span>
+                  <div className="health-service-copy">
+                    <strong>{service.name}</strong>
+                    <span>{service.status === 'operational' ? '依赖可访问' : service.status === 'not_configured' ? '尚未接入' : '探针未通过'}</span>
+                  </div>
+                  <span className="health-service-latency mono">
+                    {service.latency_ms == null ? '本地' : `${formatNumber(service.latency_ms)} ms`}
+                  </span>
+                  <StatusDot tone={operational ? 'success' : service.status === 'not_configured' ? 'warning' : 'danger'}>
+                    {operational ? '正常' : service.status === 'not_configured' ? '未配置' : '不可用'}
+                  </StatusDot>
+                </div>
+              )
+            })}
+          </div>
+        </Card>
+
+        <Card className="health-ops-card health-attention-card">
+          <div className="card-heading-row health-panel-heading">
+            <div>
+              <h2>需要关注</h2>
+              <p>按当前探针、渠道验证和 24 小时调用质量汇总。</p>
+            </div>
+            <span className={attentionItems.length ? 'health-attention-count is-active' : 'health-attention-count'}>{attentionItems.length}</span>
+          </div>
+          {attentionItems.length ? (
+            <div className="health-attention-list">
+              {attentionItems.map((item) => (
+                <div className={`health-attention-item health-attention-item--${item.tone}`} key={item.id}>
+                  <span>{item.tone === 'danger' ? <Warning size={17} weight="fill" /> : item.tone === 'warning' ? <Warning size={17} weight="duotone" /> : <Pulse size={17} />}</span>
+                  <div><strong>{item.title}</strong><p>{item.detail}</p></div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="health-clear-state">
+              <span><CheckCircle size={22} weight="duotone" /></span>
+              <div><strong>当前没有需要处理的异常</strong><p>依赖探针和平台渠道均未报告问题。</p></div>
+            </div>
+          )}
+        </Card>
+      </div>
+
       <section className="metric-grid">
         <HealthMetric label="24 小时请求" value={stats.requests_24h} detail={`${formatCompactNumber(stats.successes_24h)} 次成功`} icon={Clock} />
         <HealthMetric label="成功率" value={stats.requests_24h ? `${successRate}%` : '—'} detail={stats.errors_24h ? `${formatCompactNumber(stats.errors_24h)} 个错误 · ${errorRate}%` : '当前没有错误'} icon={CheckCircle} />
@@ -1047,6 +1448,86 @@ export function AdminHealthPage({ notify }: { notify: Notify }) {
         <HealthMetric label="活跃渠道" value={stats.active_connections} detail={`全部 ${stats.connections} 个渠道`} icon={HardDrives} />
         <HealthMetric label="待处理反馈" value={stats.open_feedback} detail={`处理中 ${stats.in_progress_feedback} · 累计 ${stats.feedback_total}`} icon={ChatCircleDots} />
       </section>
+
+      <Card className="table-card health-upstream-card">
+        <div className="card-heading-row table-card-heading">
+          <div>
+            <h2>平台渠道健康</h2>
+            <span>按优先级与权重分流，可重试错误会自动切换，最多尝试 3 个渠道。</span>
+          </div>
+          <StatusDot tone={upstreams.length === 0 ? 'neutral' : healthyUpstreams === upstreams.length ? 'success' : healthyUpstreams === 0 ? 'danger' : 'warning'}>
+            {upstreams.length === 0 ? '未配置' : `${healthyUpstreams} / ${upstreams.length} 可用`}
+          </StatusDot>
+        </div>
+        {upstreams.length === 0 ? (
+          <EmptyState
+            icon={HardDrives}
+            title="尚未配置平台渠道"
+            description="添加上游凭据后，平台模型才能向用户提供公共调用能力。"
+            action={<Button variant="primary" icon={Plus} onClick={() => navigate('/admin/models')}>配置平台渠道</Button>}
+          />
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table responsive-table health-upstream-table">
+              <thead>
+                <tr>
+                  <th>渠道</th>
+                  <th>路由</th>
+                  <th>模型</th>
+                  <th>状态</th>
+                  <th>最近验证</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {upstreams.map((upstream) => {
+                  const tone = upstream.status === 'healthy' ? 'success' : upstream.status === 'action-needed' ? 'warning' : 'info'
+                  return (
+                    <tr key={upstream.id}>
+                      <td data-label="渠道">
+                        <div className="health-upstream-channel">
+                          <ProviderMark provider={upstream.provider} size="md" />
+                          <div>
+                            <strong>{upstream.name}</strong>
+                            <span>{providerLabel(upstream.provider)}</span>
+                          </div>
+                        </div>
+                      </td>
+                      <td data-label="路由">
+                        <span className="health-route-pill">P{upstream.routing_priority} · W{upstream.routing_weight}</span>
+                      </td>
+                      <td data-label="模型"><strong>{formatNumber(upstream.model_count)}</strong> 个</td>
+                      <td data-label="状态">
+                        <div className="stacked-cell">
+                          <StatusDot tone={tone}>{upstreamStatusLabel(upstream.status)}</StatusDot>
+                          {upstream.last_error_class && <span className="text-danger">{providerErrorLabel(upstream.last_error_class)}</span>}
+                        </div>
+                      </td>
+                      <td data-label="最近验证">
+                        <div className="stacked-cell health-last-checked">
+                          <span>{upstream.last_verified_at ? formatDate(upstream.last_verified_at) : '尚未验证'}</span>
+                          <span>{upstream.last_verified_at ? elapsedTimeLabel(upstream.last_verified_at) : '等待首次检查'}</span>
+                        </div>
+                      </td>
+                      <td data-label="操作">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          loading={verifyingUpstream === upstream.id}
+                          disabled={!upstream.enabled || upstream.status === 'disabled' || checkingAll || verifyingUpstream !== null}
+                          onClick={() => void verifyUpstream(upstream)}
+                        >
+                          {upstream.enabled && upstream.status !== 'disabled' ? '立即检测' : '已停用'}
+                        </Button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
     </div>
   )
 }
@@ -1056,7 +1537,12 @@ export function AdminAuditPage({ notify }: { notify: Notify }) {
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([])
   const [requestLogs, setRequestLogs] = useState<AdminRequestLog[]>([])
   const [search, setSearch] = useState('')
+  const [requestOutcomeFilter, setRequestOutcomeFilter] = useState<RequestOutcomeFilter>('all')
+  const [requestRange, setRequestRange] = useState<RequestRange>('30d')
+  const [liveRefresh, setLiveRefresh] = useState(false)
+  const [lastRequestLoadedAt, setLastRequestLoadedAt] = useState<Date | null>(null)
   const [loading, setLoading] = useState(true)
+  const [requestLoading, setRequestLoading] = useState(false)
 
   const filteredAudit = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -1078,15 +1564,32 @@ export function AdminAuditPage({ notify }: { notify: Notify }) {
     )
   }, [requestLogs, search])
 
+  async function loadRequests(silent = false) {
+    if (!silent) setRequestLoading(true)
+    try {
+      const result = await api.adminRequestLogs({
+        outcome: requestOutcomeFilter === 'all' ? undefined : requestOutcomeFilter,
+        range: requestRange,
+        q: search,
+        limit: 500,
+      })
+      setRequestLogs(result.data)
+      setLastRequestLoadedAt(new Date())
+    } catch (err) {
+      notify('请求日志加载失败', err instanceof Error ? err.message : '请稍后重试。', 'danger')
+    } finally {
+      if (!silent) setRequestLoading(false)
+    }
+  }
+
   async function load() {
     setLoading(true)
     try {
-      const [auditResult, requestResult] = await Promise.all([
+      const [auditResult] = await Promise.all([
         api.adminAudit(),
-        api.adminRequestLogs(),
+        loadRequests(),
       ])
       setAuditLogs(auditResult.data)
-      setRequestLogs(requestResult.data)
     } catch (err) {
       notify('日志加载失败', err instanceof Error ? err.message : '请稍后重试。', 'danger')
     } finally {
@@ -1095,6 +1598,18 @@ export function AdminAuditPage({ notify }: { notify: Notify }) {
   }
 
   useEffect(() => { void load() }, [])
+
+  useEffect(() => {
+    if (tab !== 'requests') return
+    const timer = window.setTimeout(() => { void loadRequests(true) }, 350)
+    return () => window.clearTimeout(timer)
+  }, [tab, search, requestOutcomeFilter, requestRange])
+
+  useEffect(() => {
+    if (!liveRefresh || tab !== 'requests') return
+    const timer = window.setInterval(() => { void loadRequests(true) }, 15_000)
+    return () => window.clearInterval(timer)
+  }, [liveRefresh, tab, search, requestOutcome, requestRange])
 
   function exportLogs() {
     if (tab === 'audit') {
@@ -1116,13 +1631,14 @@ export function AdminAuditPage({ notify }: { notify: Notify }) {
     }
     downloadCsv(
       'syntropy-request-logs.csv',
-      ['time', 'request_id', 'tenant', 'user', 'access_key', 'provider', 'model', 'upstream_model', 'status_code', 'error_class', 'input_tokens', 'output_tokens', 'cost_micros', 'duration_ms'],
+      ['time', 'request_id', 'tenant', 'user', 'access_key', 'connection_id', 'provider', 'model', 'upstream_model', 'status_code', 'error_class', 'input_tokens', 'output_tokens', 'cost_micros', 'duration_ms'],
       filteredRequests.map((log) => [
         log.started_at,
         log.request_id,
         log.tenant_name,
         log.user_email,
         log.access_key_name,
+        log.connection_id,
         log.provider,
         log.public_model_id,
         log.upstream_model_id,
@@ -1173,10 +1689,53 @@ export function AdminAuditPage({ notify }: { notify: Notify }) {
               label={tab === 'audit' ? '搜索审计日志' : '搜索请求日志'}
             />
           </div>
-          <Button variant="ghost" size="sm" icon={ArrowClockwise} loading={loading} onClick={() => void load()}>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={ArrowClockwise}
+            loading={tab === 'requests' ? requestLoading : loading}
+            onClick={() => void load()}
+          >
             刷新
           </Button>
         </div>
+
+        {tab === 'requests' && (
+          <div className="admin-log-filter-bar">
+            <div className="admin-log-filter-selects">
+              <Select
+                aria-label="按请求结果筛选"
+                value={requestOutcomeFilter}
+                onChange={(event) => setRequestOutcomeFilter(event.target.value as RequestOutcomeFilter)}
+              >
+                <option value="all">全部结果</option>
+                <option value="success">成功</option>
+                <option value="errors">错误</option>
+                <option value="rate_limited">限流</option>
+                <option value="canceled">客户端取消</option>
+              </Select>
+              <Select
+                aria-label="按时间范围筛选请求日志"
+                value={requestRange}
+                onChange={(event) => setRequestRange(event.target.value as RequestRange)}
+              >
+                <option value="24h">最近 24 小时</option>
+                <option value="7d">最近 7 天</option>
+                <option value="30d">最近 30 天</option>
+                <option value="90d">最近 90 天</option>
+              </Select>
+            </div>
+            <div className="admin-log-live-control">
+              <Switch checked={liveRefresh} onChange={setLiveRefresh} label="实时刷新请求日志" />
+              <span>每 15 秒刷新</span>
+              <span className="admin-log-updated">
+                {lastRequestLoadedAt
+                  ? `更新于 ${lastRequestLoadedAt.toLocaleTimeString('zh-CN', { hour12: false })}`
+                  : '等待首次加载'}
+              </span>
+            </div>
+          </div>
+        )}
 
         {tab === 'audit' ? (
           filteredAudit.length === 0 && !loading ? (
@@ -1234,6 +1793,9 @@ export function AdminAuditPage({ notify }: { notify: Notify }) {
                           <div className="stacked-cell">
                             <span className="mono">{log.public_model_id}</span>
                             <span>{log.provider} · {log.upstream_model_id}</span>
+                            {log.connection_id && (
+                              <span className="mono" title={log.connection_id}>渠道 {shortIdentifier(log.connection_id)}</span>
+                            )}
                           </div>
                         </td>
                         <td data-label="结果">
@@ -1287,6 +1849,11 @@ function csvCell(value: string | number) {
   return `"${text.replace(/"/g, '""')}"`
 }
 
+function shortIdentifier(value: string) {
+  if (value.length <= 18) return value
+  return `${value.slice(0, 8)}…${value.slice(-6)}`
+}
+
 function requestOutcome(statusCode: number): { label: string; tone: 'success' | 'warning' | 'danger' | 'info' } {
   if (statusCode >= 200 && statusCode < 300) return { label: '成功', tone: 'success' }
   if (statusCode === 429) return { label: '限流', tone: 'warning' }
@@ -1315,6 +1882,48 @@ function UserStatus({ status }: { status: string }) {
   const labels: Record<string, string> = { active: '正常', pending: '待验证', suspended: '已停用', deleted: '已删除' }
   const tone = status === 'active' ? 'success' : status === 'suspended' || status === 'deleted' ? 'danger' : 'warning'
   return <span className={`request-status request-status--${tone}`}><span />{labels[status] ?? status}</span>
+}
+
+function healthStatusCopy(status: string) {
+  if (status === 'ok') {
+    return { title: '核心服务与平台渠道运行正常', description: '依赖探针全部通过，最近 24 小时没有出现需要立即处理的运行异常。' }
+  }
+  if (status === 'degraded') {
+    return { title: '部分能力需要处理', description: '控制面仍然可访问，但至少一个依赖、平台渠道或调用质量指标存在异常。' }
+  }
+  if (status === 'unavailable') {
+    return { title: '控制面状态暂时不可用', description: '健康接口没有返回有效快照，请检查 Console API 与反向代理日志。' }
+  }
+  return { title: '正在读取运行状态', description: '等待首次健康检查返回，页面会自动展示最新探针结果。' }
+}
+
+function upstreamStatusLabel(status: AdminUpstreamHealth['status']) {
+  if (status === 'healthy') return '可用'
+  if (status === 'validating') return '验证中'
+  if (status === 'action-needed') return '需处理'
+  return '已停用'
+}
+
+function providerErrorLabel(code: string) {
+  const labels: Record<string, string> = {
+    provider_auth_failed: '上游凭据被拒绝',
+    provider_unavailable: '上游服务不可用',
+    provider_validation_failed: '上游验证失败',
+    gateway_timeout: '连接上游超时',
+    provider_rate_limited: '上游触发限流',
+    invalid_api_key: 'API Key 无效',
+  }
+  return labels[code] ?? code
+}
+
+function elapsedTimeLabel(value: string) {
+  const timestamp = new Date(value).getTime()
+  if (!Number.isFinite(timestamp)) return value || '—'
+  const elapsed = Math.max(0, Date.now() - timestamp)
+  if (elapsed < 60_000) return '刚刚'
+  if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)} 分钟前`
+  if (elapsed < 86_400_000) return `${Math.floor(elapsed / 3_600_000)} 小时前`
+  return `${Math.floor(elapsed / 86_400_000)} 天前`
 }
 
 function HealthMetric({ label, value, detail, icon: Icon }: { label: string; value: number | string; detail: string; icon: typeof Pulse }) {

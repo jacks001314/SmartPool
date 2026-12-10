@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/syntropy/model-gateway/internal/store"
@@ -179,14 +180,28 @@ func (s *Store) AdminUserUsage(_ context.Context, since time.Time) (map[string]s
 	return usage, nil
 }
 
-func (s *Store) ListAdminRequestLogs(_ context.Context, limit int) ([]store.AdminRequestLog, error) {
+func (s *Store) ListAdminRequestLogs(_ context.Context, filter store.AdminRequestLogFilter) ([]store.AdminRequestLog, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	limit := filter.Limit
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
+	query := strings.ToLower(strings.TrimSpace(filter.Query))
 	events := make([]store.RequestEvent, 0, len(s.events))
 	for _, event := range s.events {
+		if filter.From != nil && event.StartedAt.Before(*filter.From) {
+			continue
+		}
+		if filter.To != nil && !event.StartedAt.Before(*filter.To) {
+			continue
+		}
+		if filter.Provider != "" && event.Provider != filter.Provider {
+			continue
+		}
+		if !matchesAdminRequestOutcome(event.StatusCode, filter.Outcome) {
+			continue
+		}
 		events = append(events, event)
 	}
 	sort.Slice(events, func(i, j int) bool { return events[i].StartedAt.After(events[j].StartedAt) })
@@ -197,7 +212,7 @@ func (s *Store) ListAdminRequestLogs(_ context.Context, limit int) ([]store.Admi
 	for _, event := range events {
 		item := store.AdminRequestLog{
 			RequestID: event.RequestID, TenantID: event.TenantID, UserID: event.UserID,
-			AccessKeyName: event.AccessKeyName, Provider: event.Provider,
+			AccessKeyName: event.AccessKeyName, ConnectionID: event.ConnectionID, Provider: event.Provider,
 			PublicModelID: event.PublicModelID, UpstreamModelID: event.UpstreamModelID,
 			StartedAt: event.StartedAt, CompletedAt: event.CompletedAt, StatusCode: event.StatusCode,
 			ErrorClass: event.ErrorClass, InputTokens: event.InputTokens, OutputTokens: event.OutputTokens,
@@ -209,7 +224,35 @@ func (s *Store) ListAdminRequestLogs(_ context.Context, limit int) ([]store.Admi
 		if tenant, ok := s.tenants[event.TenantID]; ok {
 			item.TenantName = tenant.Name
 		}
+		if query != "" && !adminRequestMatchesQuery(item, query) {
+			continue
+		}
 		result = append(result, item)
 	}
 	return result, nil
+}
+
+func matchesAdminRequestOutcome(statusCode int, outcome string) bool {
+	switch outcome {
+	case "", "all":
+		return true
+	case "success":
+		return statusCode >= 200 && statusCode < 300
+	case "errors":
+		return statusCode < 200 || statusCode >= 300
+	case "rate_limited":
+		return statusCode == 429
+	case "canceled":
+		return statusCode == 499
+	default:
+		return false
+	}
+}
+
+func adminRequestMatchesQuery(item store.AdminRequestLog, query string) bool {
+	haystack := strings.ToLower(strings.Join([]string{
+		item.RequestID, item.TenantName, item.UserEmail, item.AccessKeyName, item.ConnectionID,
+		item.Provider, item.PublicModelID, item.UpstreamModelID, item.ErrorClass,
+	}, " "))
+	return strings.Contains(haystack, query)
 }
