@@ -167,7 +167,6 @@
 }
 @media (max-width: 620px) {
   .public-header { height: 62px; }
-  .public-actions .public-login { display: none; }
   .public-hero { padding: 42px 0 52px; }
   .public-hero h1 { font-size: 39px; }
   .public-hero-copy > p { font-size: 14px; }
