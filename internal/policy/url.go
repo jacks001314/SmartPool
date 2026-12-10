@@ -17,7 +17,10 @@ type URLPolicy struct {
 var canonicalProviderURLs = map[string]string{
 	"openai":   "https://api.openai.com/v1",
 	"deepseek": "https://api.deepseek.com/v1",
+	"chatgpt":  "https://chatgpt.com/backend-api",
 }
+
+const chatGPTBackendPath = "/backend-api"
 
 func (p URLPolicy) Normalize(provider, raw string) (string, error) {
 	provider = strings.ToLower(strings.TrimSpace(provider))
@@ -62,7 +65,11 @@ func (p URLPolicy) Normalize(provider, raw string) (string, error) {
 	if path == "" {
 		path = "/v1"
 	}
-	if !p.AllowPrivate && !strings.HasSuffix(path, "/v1") {
+	if !p.AllowPrivate && provider == "chatgpt" {
+		if path != chatGPTBackendPath {
+			return "", fmt.Errorf("%w: ChatGPT Base URL must end with /backend-api", ErrUnsafeURL)
+		}
+	} else if !p.AllowPrivate && !strings.HasSuffix(path, "/v1") {
 		return "", fmt.Errorf("%w: provider URL path must end with /v1", ErrUnsafeURL)
 	}
 	if strings.Contains(path, "..") || strings.Contains(path, "\\") {

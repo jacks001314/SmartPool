@@ -11,6 +11,7 @@ type Credential struct {
 	TenantID     string
 	ConnectionID string
 	Provider     string
+	AuthKind     string
 	BaseURL      string
 	Model        string
 	APIKey       string

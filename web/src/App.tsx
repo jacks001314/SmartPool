@@ -353,7 +353,7 @@ export default function App() {
         )}
         {path === '/app/usage' && <UsagePage models={models} notify={notify} />}
         {path === '/app/settings' && <SettingsPage theme={theme} setTheme={setTheme} notify={notify} session={session} onLogout={logout} onProfileUpdated={handleProfileUpdated} onOpenConnections={() => navigate('/app/connections')} />}
-        {path === '/admin/users' && <AdminUsersPage notify={notify} />}
+        {path === '/admin/users' && <AdminUsersPage notify={notify} currentUserId={session?.user.id ?? ''} />}
         {path === '/admin/usage' && <AdminUsagePage notify={notify} navigate={navigate} />}
         {path === '/admin/models' && <AdminModelsPage notify={notify} />}
         {path === '/admin/feedback' && <AdminFeedbackPage notify={notify} />}

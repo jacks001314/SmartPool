@@ -206,12 +206,13 @@ function AdminModelPricingEditor({
 
 const emptyStats = emptyAdminStats
 
-export function AdminUsersPage({ notify }: { notify: Notify }) {
+export function AdminUsersPage({ notify, currentUserId }: { notify: Notify; currentUserId: string }) {
   const [search, setSearch] = useState('')
   const [users, setUsers] = useState<AdminUser[]>([])
   const [stats, setStats] = useState<AdminStats>(emptyStats)
   const [loading, setLoading] = useState(true)
   const [busyUser, setBusyUser] = useState<string | null>(null)
+  const [roleChange, setRoleChange] = useState<{ user: AdminUser; enabled: boolean } | null>(null)
 
   async function load(query = search) {
     setLoading(true)
@@ -264,6 +265,26 @@ export function AdminUsersPage({ notify }: { notify: Notify }) {
       )
     } catch (err) {
       notify('访问密钥权限更新失败', err instanceof Error ? err.message : '请稍后重试。', 'danger')
+    } finally {
+      setBusyUser(null)
+    }
+  }
+
+  async function changePlatformAdmin() {
+    if (!roleChange) return
+    const { user, enabled } = roleChange
+    setBusyUser(user.id)
+    try {
+      await api.adminSetPlatformAdmin(user.id, enabled)
+      await load(search)
+      setRoleChange(null)
+      notify(
+        enabled ? '已设为平台管理员' : '已移除管理员权限',
+        `${user.displayName || user.email} 将${enabled ? '可以访问管理控制台。' : '恢复为普通用户权限。'}`,
+        enabled ? 'success' : 'info',
+      )
+    } catch (err) {
+      notify('管理员权限更新失败', err instanceof Error ? err.message : '请稍后重试。', 'danger')
     } finally {
       setBusyUser(null)
     }
@@ -331,12 +352,30 @@ export function AdminUsersPage({ notify }: { notify: Notify }) {
                         <div className="user-account-state">
                           <UserStatus status={user.status} />
                           <span className="tag">{user.isPlatformAdmin ? '平台管理员' : '用户'}</span>
-                          <Switch
-                            checked={user.externalAccessKeysEnabled}
-                            disabled={busyUser === user.id || user.status === 'deleted'}
-                            label="允许外部访问密钥"
-                            onChange={() => void toggleExternalAccessKeys(user)}
-                          />
+                          <div className="user-permission-controls">
+                            <div className="user-permission-row">
+                              <span>管理员权限</span>
+                              <Switch
+                                checked={user.isPlatformAdmin}
+                                disabled={
+                                  busyUser === user.id ||
+                                  user.id === currentUserId ||
+                                  user.status !== 'active'
+                                }
+                                label={`${user.isPlatformAdmin ? '移除' : '授予'} ${user.displayName || user.email} 的管理员权限`}
+                                onChange={(enabled) => setRoleChange({ user, enabled })}
+                              />
+                            </div>
+                            <div className="user-permission-row">
+                              <span>外部密钥</span>
+                              <Switch
+                                checked={user.externalAccessKeysEnabled}
+                                disabled={busyUser === user.id || user.status === 'deleted'}
+                                label="允许外部访问密钥"
+                                onChange={() => void toggleExternalAccessKeys(user)}
+                              />
+                            </div>
+                          </div>
                         </div>
                       </td>
                       <td data-label="30 天请求">
@@ -382,6 +421,34 @@ export function AdminUsersPage({ notify }: { notify: Notify }) {
           </div>
         )}
       </Card>
+      <Modal
+        open={roleChange !== null}
+        title={roleChange?.enabled ? '授予管理员权限' : '移除管理员权限'}
+        description={roleChange ? `${roleChange.user.displayName || roleChange.user.email} · ${roleChange.user.email}` : ''}
+        onClose={() => {
+          if (!busyUser) setRoleChange(null)
+        }}
+        footer={
+          <>
+            <Button variant="ghost" disabled={Boolean(busyUser)} onClick={() => setRoleChange(null)}>
+              取消
+            </Button>
+            <Button
+              variant={roleChange?.enabled ? 'primary' : 'danger'}
+              loading={Boolean(busyUser)}
+              onClick={() => void changePlatformAdmin()}
+            >
+              {roleChange?.enabled ? '确认授予' : '确认移除'}
+            </Button>
+          </>
+        }
+      >
+        <p className="field-hint">
+          {roleChange?.enabled
+            ? '该用户将可以访问用户、用量、模型渠道、反馈、系统状态和日志管理页面。'
+            : '该用户将立即失去全部平台管理权限，普通工作区数据不会受影响。'}
+        </p>
+      </Modal>
     </div>
   )
 }
@@ -394,6 +461,10 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
   const [creatingChannel, setCreatingChannel] = useState(false)
   const [customChannelProvider, setCustomChannelProvider] = useState(false)
   const [channelModalOpen, setChannelModalOpen] = useState(false)
+  const [chatgptLogin, setChatgptLogin] = useState<{ id: string; userCode: string; verificationUri: string; interval: number } | null>(null)
+  const [chatgptBusy, setChatgptBusy] = useState(false)
+  const [chatgptError, setChatgptError] = useState('')
+  const [chatgptReauthID, setChatgptReauthID] = useState<string | null>(null)
   const [routingChannel, setRoutingChannel] = useState<ModelConnection | null>(null)
   const [routingDraft, setRoutingDraft] = useState({ priority: '0', weight: '1' })
   const [savingRouting, setSavingRouting] = useState(false)
@@ -428,6 +499,41 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
   }
 
   useEffect(() => { void load() }, [])
+
+  useEffect(() => {
+    if (!channelModalOpen || !chatgptLogin) return
+    let cancelled = false
+    let timer: number | undefined
+    const poll = async () => {
+      try {
+        const result = await api.chatGPTLoginStatus(chatgptLogin.id)
+        if (cancelled) return
+        if (result.status === 'complete' && result.connection) {
+          setChatgptLogin(null)
+          setChatgptReauthID(null)
+          setChannelModalOpen(false)
+          await load()
+          notify(chatgptReauthID ? 'ChatGPT 平台渠道已重新授权' : 'ChatGPT 平台渠道已接入', result.connection.name)
+          return
+        }
+        if (result.status === 'expired') {
+          setChatgptLogin(null)
+          setChatgptError('授权码已过期，请重新发起授权。')
+          return
+        }
+        timer = window.setTimeout(poll, chatgptLogin.interval * 1000)
+      } catch (err) {
+        if (cancelled) return
+        setChatgptError(err instanceof Error ? err.message : '等待 ChatGPT 授权失败。')
+        timer = window.setTimeout(poll, chatgptLogin.interval * 1000)
+      }
+    }
+    timer = window.setTimeout(poll, chatgptLogin.interval * 1000)
+    return () => {
+      cancelled = true
+      if (timer) window.clearTimeout(timer)
+    }
+  }, [channelModalOpen, chatgptLogin, chatgptReauthID])
 
   const filteredModels = useMemo(() => {
     const query = modelSearch.trim().toLowerCase()
@@ -466,6 +572,9 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
 
   function openChannelModal() {
     setCustomChannelProvider(false)
+    setChatgptLogin(null)
+    setChatgptError('')
+    setChatgptReauthID(null)
     setChannelForm({
       provider: 'deepseek',
       label: '平台 DeepSeek',
@@ -475,6 +584,42 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
       weight: '1',
     })
     setChannelModalOpen(true)
+  }
+
+  async function startChatGPTChannelLogin(connectionID?: string) {
+    setChatgptBusy(true)
+    setChatgptError('')
+    try {
+      const result = connectionID ? await api.startChatGPTLogin(connectionID) : await api.startAdminChatGPTLogin()
+      setChatgptLogin({
+        id: result.login_id,
+        userCode: result.user_code,
+        verificationUri: result.verification_uri,
+        interval: Math.max(2, result.interval || 5),
+      })
+      window.open(result.verification_uri, '_blank', 'noopener,noreferrer')
+    } catch (err) {
+      setChatgptError(err instanceof Error ? err.message : '无法启动 ChatGPT 授权。')
+    } finally {
+      setChatgptBusy(false)
+    }
+  }
+
+  function reauthorizePlatformChannel(channel: ModelConnection) {
+    setCustomChannelProvider(false)
+    setChatgptLogin(null)
+    setChatgptError('')
+    setChatgptReauthID(channel.id)
+    setChannelForm({
+      provider: 'chatgpt',
+      label: channel.name,
+      base_url: 'https://chatgpt.com/backend-api',
+      api_key: '',
+      priority: String(channel.routingPriority ?? 0),
+      weight: String(channel.routingWeight ?? 1),
+    })
+    setChannelModalOpen(true)
+    void startChatGPTChannelLogin(channel.id)
   }
 
   async function createPlatformChannel() {
@@ -653,6 +798,14 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
                   <Button
                     size="sm"
                     variant="ghost"
+                    disabled={channel.authKind !== 'chatgpt' || busyChannel === channel.id}
+                    onClick={() => reauthorizePlatformChannel(channel)}
+                  >
+                    重新授权
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
                     loading={busyChannel === channel.id}
                     onClick={() => void verifyPlatformChannel(channel)}
                   >
@@ -824,8 +977,13 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
         footer={
           <>
             <Button onClick={() => setChannelModalOpen(false)} disabled={creatingChannel}>取消</Button>
-            <Button variant="primary" loading={creatingChannel} onClick={() => void createPlatformChannel()}>
-              验证并添加
+            <Button
+              variant="primary"
+              loading={customChannelProvider ? creatingChannel : channelForm.provider === 'chatgpt' ? chatgptBusy : creatingChannel}
+              disabled={channelForm.provider === 'chatgpt' && Boolean(chatgptLogin)}
+              onClick={() => void (channelForm.provider === 'chatgpt' ? startChatGPTChannelLogin(chatgptReauthID ?? undefined) : createPlatformChannel())}
+            >
+              {channelForm.provider === 'chatgpt' ? (chatgptLogin ? '等待账号授权' : '授权并添加') : '验证并添加'}
             </Button>
           </>
         }
@@ -839,6 +997,9 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
                 const selected = event.target.value
                 if (selected === '__custom__') {
                   setCustomChannelProvider(true)
+                  setChatgptLogin(null)
+                  setChatgptError('')
+                  setChatgptReauthID(null)
                   setChannelForm((current) => ({
                     ...current,
                     provider: '',
@@ -849,18 +1010,23 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
                 }
                 const provider = selected as Provider
                 setCustomChannelProvider(false)
+                setChatgptLogin(null)
+                setChatgptError('')
+                setChatgptReauthID(null)
                 setChannelForm((current) => ({
                   ...current,
                   provider,
-                  label: provider === 'deepseek' ? '平台 DeepSeek' : '平台 OpenAI',
+                  label: provider === 'deepseek' ? '平台 DeepSeek' : provider === 'chatgpt' ? '平台 ChatGPT 订阅' : '平台 OpenAI',
                   base_url: provider === 'deepseek'
                     ? 'https://api.deepseek.com/v1'
-                    : 'https://api.openai.com/v1',
+                    : provider === 'chatgpt' ? 'https://chatgpt.com/backend-api' : 'https://api.openai.com/v1',
+                  api_key: '',
                 }))
               }}
             >
               <option value="deepseek">DeepSeek</option>
               <option value="openai">OpenAI</option>
+              <option value="chatgpt">ChatGPT 订阅账号</option>
               <option value="__custom__">自定义 OpenAI 兼容上游</option>
             </Select>
           </Field>
@@ -890,16 +1056,33 @@ export function AdminModelsPage({ notify }: { notify: Notify }) {
               spellCheck={false}
             />
           </Field>
-          <Field label="API Key" htmlFor="platform-api-key">
-            <TextInput
-              id="platform-api-key"
-              type="password"
-              autoComplete="off"
-              placeholder="sk-…"
-              value={channelForm.api_key}
-              onChange={(event) => setChannelForm((current) => ({ ...current, api_key: event.target.value }))}
-            />
-          </Field>
+          {channelForm.provider === 'chatgpt' ? (
+            <div className="inline-alert inline-alert--info" role="status">
+              <ShieldCheck size={17} weight="duotone" aria-hidden="true" />
+              <div>
+                <strong>ChatGPT 账号授权</strong>
+                <p>浏览器会打开 ChatGPT 授权页。授权完成后会创建平台渠道，该账号的上游额度由所有使用此渠道的请求共享。</p>
+                {chatgptLogin && (
+                  <p className="mono">
+                    验证码：{chatgptLogin.userCode} ·{' '}
+                    <a href={chatgptLogin.verificationUri} target="_blank" rel="noreferrer">打开授权页面</a>
+                  </p>
+                )}
+                {chatgptError && <p>{chatgptError}</p>}
+              </div>
+            </div>
+          ) : (
+            <Field label="API Key" htmlFor="platform-api-key">
+              <TextInput
+                id="platform-api-key"
+                type="password"
+                autoComplete="off"
+                placeholder="sk-…"
+                value={channelForm.api_key}
+                onChange={(event) => setChannelForm((current) => ({ ...current, api_key: event.target.value }))}
+              />
+            </Field>
+          )}
           <Field label="路由优先级" htmlFor="platform-priority" hint="0–1000，数字越大越优先">
             <TextInput
               id="platform-priority"

@@ -35,7 +35,7 @@ npm run preview
 | `/app/access-keys/:id` | 密钥详情 | 打开对应密钥的详情抽屉 |
 | `/app/usage` | 用量与请求 | 时间范围与模型筛选、趋势图、模型分布、CSV 导出、请求详情 |
 | `/app/settings` | 设置 | 账户、外观、通知、密码、会话、数据保留、删除账户 |
-| `/admin/users` | 管理员用户 | 搜索、用户状态切换、汇总用量 |
+| `/admin/users` | 管理员用户 | 搜索、管理员权限、用户状态切换、汇总用量 |
 | `/admin/models` | 模型与渠道 | Provider 开关、公共模型启停、价格和限制 |
 | `/admin/health` | 系统状态 | 服务状态、延迟、模型流量、Provider 健康 |
 | `/admin/audit` | 审计日志 | 搜索、动作筛选、敏感字段说明 |

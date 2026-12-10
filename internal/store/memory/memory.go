@@ -236,6 +236,19 @@ func (s *Store) SetUserStatus(_ context.Context, userID, status string, at time.
 	return nil
 }
 
+func (s *Store) SetUserPlatformAdmin(_ context.Context, userID string, enabled bool, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.users[userID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	user.IsPlatformAdmin = enabled
+	user.UpdatedAt = at
+	s.users[userID] = user
+	return nil
+}
+
 func (s *Store) SetUserExternalAccessKeys(_ context.Context, userID string, enabled bool, at time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

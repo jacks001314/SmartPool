@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/syntropy/model-gateway/internal/apperr"
+	"github.com/syntropy/model-gateway/internal/chatgpt"
 	"github.com/syntropy/model-gateway/internal/credentials"
 	"github.com/syntropy/model-gateway/internal/ids"
 	"github.com/syntropy/model-gateway/internal/policy"
@@ -19,12 +20,30 @@ import (
 )
 
 type Service struct {
-	store       store.Store
-	credentials *credentials.Service
-	engine      providerengine.Engine
-	baseURLs    map[string]string
-	urlPolicy   policy.URLPolicy
-	now         func() time.Time
+	store         store.Store
+	credentials   *credentials.Service
+	engine        providerengine.Engine
+	chatgptEngine providerengine.Engine
+	chatgptOAuth  chatgpt.OAuthConfig
+	baseURLs      map[string]string
+	urlPolicy     policy.URLPolicy
+	now           func() time.Time
+}
+
+type Option func(*Service)
+
+func WithChatGPTEngine(engine providerengine.Engine) Option {
+	return func(service *Service) {
+		if engine != nil {
+			service.chatgptEngine = engine
+		}
+	}
+}
+
+func WithChatGPTOAuth(config chatgpt.OAuthConfig) Option {
+	return func(service *Service) {
+		service.chatgptOAuth = config
+	}
 }
 
 type CreateInput struct {
@@ -35,6 +54,8 @@ type CreateInput struct {
 	Scope    string
 	Priority int
 	Weight   int
+	// ChatGPT credentials are supplied by the OAuth flow instead of APIKey.
+	ChatGPTCredentials string
 }
 
 type UpdateInput struct {
@@ -45,14 +66,19 @@ type UpdateInput struct {
 
 var providerIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,47}$`)
 
-func New(st store.Store, creds *credentials.Service, engine providerengine.Engine, allowPrivate bool) (*Service, error) {
+func New(st store.Store, creds *credentials.Service, engine providerengine.Engine, allowPrivate bool, options ...Option) (*Service, error) {
 	service := &Service{
-		store:       st,
-		credentials: creds,
-		engine:      engine,
-		baseURLs:    map[string]string{},
-		urlPolicy:   policy.URLPolicy{AllowPrivate: allowPrivate},
-		now:         func() time.Time { return time.Now().UTC() },
+		store:         st,
+		credentials:   creds,
+		engine:        engine,
+		chatgptEngine: chatgpt.NewEngine(chatgpt.DefaultBaseURL, 10*time.Minute),
+		chatgptOAuth:  chatgpt.DefaultOAuthConfig(),
+		baseURLs:      map[string]string{},
+		urlPolicy:     policy.URLPolicy{AllowPrivate: allowPrivate},
+		now:           func() time.Time { return time.Now().UTC() },
+	}
+	for _, option := range options {
+		option(service)
 	}
 	if provider, ok := engine.(providerengine.BaseURLProvider); ok {
 		for _, name := range []string{"openai", "deepseek"} {
@@ -86,8 +112,12 @@ func (s *Service) Create(ctx context.Context, tenantID, userID string, input Cre
 	if err != nil {
 		return nil, apperr.WithParam(400, "base_url_not_allowed", baseURLValidationMessage(err), "base_url")
 	}
-	if err := credentials.ValidateSecret(input.APIKey); err != nil {
-		return nil, apperr.WithParam(400, "invalid_api_key", "Enter a valid provider API key.", "api_key")
+	authKind, secret, err := resolveCreateCredential(input)
+	if err != nil {
+		return nil, err
+	}
+	if authKind == chatgpt.AuthKind && !s.urlPolicy.AllowPrivate && baseURL != chatgpt.DefaultBaseURL {
+		return nil, apperr.WithParam(400, "base_url_not_allowed", "ChatGPT account connections must use the official ChatGPT backend URL.", "base_url")
 	}
 	if input.Priority < 0 || input.Priority > 1000 {
 		return nil, apperr.WithParam(400, "invalid_priority", "Routing priority must be between 0 and 1000.", "priority")
@@ -100,12 +130,13 @@ func (s *Service) Create(ctx context.Context, tenantID, userID string, input Cre
 		return nil, apperr.WithParam(400, "invalid_weight", "Routing weight must be between 1 and 100.", "weight")
 	}
 	connectionID := ids.New("con_")
-	models, err := s.engine.Models(ctx, providerengine.Credential{
+	models, err := s.engineFor(authKind).Models(ctx, providerengine.Credential{
 		TenantID:     tenantID,
 		ConnectionID: connectionID,
+		AuthKind:     authKind,
 		Provider:     provider,
 		BaseURL:      baseURL,
-		APIKey:       strings.TrimSpace(input.APIKey),
+		APIKey:       secret,
 	})
 	if err != nil {
 		return nil, validationError(err)
@@ -114,11 +145,18 @@ func (s *Service) Create(ctx context.Context, tenantID, userID string, input Cre
 	if len(models) == 0 {
 		return nil, apperr.New(502, "provider_unavailable", "The provider returned an empty model list.")
 	}
-	ciphertext, nonce, version, err := s.credentials.Encrypt(tenantID, connectionID, provider, input.APIKey)
+	ciphertext, nonce, version, err := s.credentials.Encrypt(tenantID, connectionID, provider, secret)
 	if err != nil {
 		return nil, apperr.ErrInternal
 	}
 	now := s.now()
+	secretPrefix := credentials.MaskPrefix(secret)
+	secretLast4 := secure.SecretLast4(strings.TrimSpace(secret))
+	if authKind == chatgpt.AuthKind {
+		parsed, _ := chatgpt.ParseCredentials(secret)
+		secretPrefix = credentialPrefix(parsed)
+		secretLast4 = credentialLast4(parsed)
+	}
 	connection := &store.ProviderConnection{
 		ID:                   connectionID,
 		TenantID:             tenantID,
@@ -126,13 +164,13 @@ func (s *Service) Create(ctx context.Context, tenantID, userID string, input Cre
 		Scope:                scope,
 		Provider:             provider,
 		Label:                label,
-		AuthKind:             "api_key",
+		AuthKind:             authKind,
 		BaseURL:              baseURL,
 		EncryptedSecret:      ciphertext,
 		SecretNonce:          nonce,
 		EncryptionKeyVersion: version,
-		SecretPrefix:         credentials.MaskPrefix(input.APIKey),
-		SecretLast4:          secure.SecretLast4(strings.TrimSpace(input.APIKey)),
+		SecretPrefix:         secretPrefix,
+		SecretLast4:          secretLast4,
 		Status:               store.ConnectionActive,
 		Enabled:              true,
 		RoutingPriority:      input.Priority,
@@ -236,8 +274,11 @@ func (s *Service) Update(ctx context.Context, tenantID, userID, id string, input
 		if err != nil {
 			return nil, apperr.New(409, "credential_unavailable", "The stored credential cannot be used.")
 		}
-		models, err := s.engine.Models(ctx, providerengine.Credential{
-			TenantID: tenantID, ConnectionID: connection.ID, Provider: connection.Provider,
+		if secret, err = s.prepareCredential(ctx, *connection, secret); err != nil {
+			return nil, validationError(err)
+		}
+		models, err := s.engineFor(connection.AuthKind).Models(ctx, providerengine.Credential{
+			TenantID: tenantID, ConnectionID: connection.ID, Provider: connection.Provider, AuthKind: connection.AuthKind,
 			BaseURL: baseURL, APIKey: secret,
 		})
 		if err != nil {
@@ -282,8 +323,11 @@ func (s *Service) Verify(ctx context.Context, tenantID, userID, id string) (*sto
 		return nil, apperr.New(409, "credential_unavailable", "The stored credential cannot be used.")
 	}
 	now := s.now()
-	models, verifyErr := s.engine.Models(ctx, providerengine.Credential{
-		TenantID: tenantID, ConnectionID: connection.ID, Provider: connection.Provider,
+	if secret, err = s.prepareCredential(ctx, *connection, secret); err != nil {
+		return nil, validationError(err)
+	}
+	models, verifyErr := s.engineFor(connection.AuthKind).Models(ctx, providerengine.Credential{
+		TenantID: tenantID, ConnectionID: connection.ID, Provider: connection.Provider, AuthKind: connection.AuthKind,
 		BaseURL: connection.BaseURL, APIKey: secret,
 	})
 	if verifyErr == nil && len(models) == 0 {
@@ -313,11 +357,14 @@ func (s *Service) RotateSecret(ctx context.Context, tenantID, userID, id, apiKey
 	if err != nil {
 		return nil, apperr.ErrNotFound
 	}
+	if connection.AuthKind == chatgpt.AuthKind {
+		return nil, apperr.New(409, "chatgpt_reauth_required", "Reauthorize the ChatGPT account instead of replacing an API key.")
+	}
 	if err := credentials.ValidateSecret(apiKey); err != nil {
 		return nil, apperr.WithParam(400, "invalid_api_key", "Enter a valid provider API key.", "api_key")
 	}
-	models, err := s.engine.Models(ctx, providerengine.Credential{
-		TenantID: tenantID, ConnectionID: connection.ID, Provider: connection.Provider,
+	models, err := s.engineFor(connection.AuthKind).Models(ctx, providerengine.Credential{
+		TenantID: tenantID, ConnectionID: connection.ID, Provider: connection.Provider, AuthKind: connection.AuthKind,
 		BaseURL: connection.BaseURL, APIKey: strings.TrimSpace(apiKey),
 	})
 	if err != nil {
@@ -376,8 +423,11 @@ func (s *Service) Models(ctx context.Context, tenantID, id string) ([]string, er
 	if err != nil {
 		return nil, apperr.New(409, "credential_unavailable", "The stored credential cannot be used.")
 	}
-	models, err := s.engine.Models(ctx, providerengine.Credential{
-		TenantID: tenantID, ConnectionID: connection.ID, Provider: connection.Provider,
+	if secret, err = s.prepareCredential(ctx, *connection, secret); err != nil {
+		return nil, validationError(err)
+	}
+	models, err := s.engineFor(connection.AuthKind).Models(ctx, providerengine.Credential{
+		TenantID: tenantID, ConnectionID: connection.ID, Provider: connection.Provider, AuthKind: connection.AuthKind,
 		BaseURL: connection.BaseURL, APIKey: secret,
 	})
 	if err != nil {
@@ -394,7 +444,7 @@ func normalizeModelIDs(provider string, raw []string) []string {
 	seen := make(map[string]struct{}, len(raw))
 	models := make([]string, 0, len(raw))
 	prefixes := []string{provider + "/"}
-	if provider != "openai" && provider != "deepseek" {
+	if provider != "openai" && provider != "deepseek" && provider != "chatgpt" {
 		// Custom providers use the OpenAI wire adapter. Bifrost prefixes the
 		// discovered model ID with that adapter name.
 		prefixes = append(prefixes, "openai/")

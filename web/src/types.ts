@@ -29,6 +29,7 @@ export interface ModelOption {
 export interface ModelConnection {
   id: string
   provider: Provider
+  authKind: 'api_key' | 'chatgpt'
   name: string
   maskedKey: string
   status: ConnectionStatus

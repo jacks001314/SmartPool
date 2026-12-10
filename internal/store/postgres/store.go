@@ -224,6 +224,17 @@ func (s *Store) SetUserStatus(ctx context.Context, userID, status string, at tim
 	return nil
 }
 
+func (s *Store) SetUserPlatformAdmin(ctx context.Context, userID string, enabled bool, at time.Time) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE users SET is_platform_admin=$2, updated_at=$3 WHERE id=$1`, userID, enabled, at)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) SetUserExternalAccessKeys(ctx context.Context, userID string, enabled bool, at time.Time) error {
 	tag, err := s.pool.Exec(ctx, `UPDATE users SET external_access_keys_enabled=$2, updated_at=$3 WHERE id=$1`, userID, enabled, at)
 	if err != nil {

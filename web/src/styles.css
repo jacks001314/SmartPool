@@ -2498,6 +2498,22 @@ pre {
   flex-wrap: wrap;
 }
 
+.user-permission-controls {
+  width: 100%;
+  display: grid;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.user-permission-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-tertiary);
+  font-size: 9.5px;
+}
+
 .routing-policy-note {
   padding: 9px 18px;
   color: var(--text-tertiary);

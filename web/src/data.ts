@@ -7,6 +7,7 @@ export function setBaseUrl(value: string) {
 export const providerLabels: Record<string, string> = {
   openai: 'OpenAI',
   deepseek: 'DeepSeek',
+  chatgpt: 'ChatGPT 订阅',
 }
 
 export function providerLabel(provider: string) {

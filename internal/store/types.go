@@ -510,6 +510,7 @@ type Store interface {
 	UpdateUserProfile(context.Context, string, string, time.Time) error
 	UpdateUserPassword(context.Context, string, string, time.Time) error
 	SetUserStatus(context.Context, string, string, time.Time) error
+	SetUserPlatformAdmin(context.Context, string, bool, time.Time) error
 	SetUserExternalAccessKeys(context.Context, string, bool, time.Time) error
 	ListUsers(context.Context, string, int) ([]User, error)
 	CreateOneTimeToken(context.Context, *OneTimeToken) error

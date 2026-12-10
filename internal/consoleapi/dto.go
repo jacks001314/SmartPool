@@ -6,12 +6,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/syntropy/model-gateway/internal/chatgpt"
 	"github.com/syntropy/model-gateway/internal/store"
 )
 
 type connectionDTO struct {
 	ID               string    `json:"id"`
 	Provider         string    `json:"provider"`
+	AuthKind         string    `json:"authKind"`
 	Name             string    `json:"name"`
 	MaskedKey        string    `json:"maskedKey"`
 	Status           string    `json:"status"`
@@ -168,7 +170,7 @@ func connectionView(connection store.ProviderConnection, routes []store.ModelRou
 	}
 	sort.Strings(models)
 	view := connectionDTO{
-		ID: connection.ID, Provider: connection.Provider, Name: connection.Label,
+		ID: connection.ID, Provider: connection.Provider, AuthKind: connection.AuthKind, Name: connection.Label,
 		MaskedKey: connection.SecretPrefix + "••••••••" + connection.SecretLast4,
 		Status:    connectionStatus(connection, now), RoutingPriority: connection.RoutingPriority,
 		RoutingWeight: connection.RoutingWeight, EnabledModels: models, DiscoveredModels: discovered,
@@ -176,6 +178,12 @@ func connectionView(connection store.ProviderConnection, routes []store.ModelRou
 		BaseURL:      connection.BaseURL,
 		SecretPrefix: connection.SecretPrefix, SecretLast4: connection.SecretLast4,
 		LastErrorClass: connection.LastErrorClass, Enabled: connection.Enabled, CreatedAt: connection.CreatedAt,
+	}
+	if connection.AuthKind == chatgpt.AuthKind {
+		view.MaskedKey = strings.TrimSpace(connection.SecretPrefix)
+		if suffix := strings.TrimSpace(connection.SecretLast4); suffix != "" {
+			view.MaskedKey += " · ••••" + suffix
+		}
 	}
 	if metrics != nil {
 		view.RequestCount24h = int(metrics.Requests)

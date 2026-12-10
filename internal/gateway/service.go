@@ -14,6 +14,7 @@ import (
 
 	"github.com/syntropy/model-gateway/internal/accesskeys"
 	"github.com/syntropy/model-gateway/internal/apperr"
+	"github.com/syntropy/model-gateway/internal/chatgpt"
 	"github.com/syntropy/model-gateway/internal/credentials"
 	"github.com/syntropy/model-gateway/internal/ids"
 	"github.com/syntropy/model-gateway/internal/modelcatalog"
@@ -23,12 +24,39 @@ import (
 )
 
 type Service struct {
-	store       store.Store
-	engine      providerengine.Engine
-	limiter     quota.Limiter
-	credentials *credentials.Service
-	hmacSecret  []byte
-	now         func() time.Time
+	store               store.Store
+	engine              providerengine.Engine
+	limiter             quota.Limiter
+	credentials         *credentials.Service
+	chatgptEngine       providerengine.Engine
+	chatgptOAuth        chatgpt.OAuthConfig
+	chatgptRefreshAhead time.Duration
+	hmacSecret          []byte
+	now                 func() time.Time
+}
+
+type Option func(*Service)
+
+func WithChatGPTEngine(engine providerengine.Engine) Option {
+	return func(service *Service) {
+		if engine != nil {
+			service.chatgptEngine = engine
+		}
+	}
+}
+
+func WithChatGPTOAuth(config chatgpt.OAuthConfig) Option {
+	return func(service *Service) {
+		service.chatgptOAuth = config
+	}
+}
+
+func WithChatGPTRefreshAhead(duration time.Duration) Option {
+	return func(service *Service) {
+		if duration >= 0 {
+			service.chatgptRefreshAhead = duration
+		}
+	}
 }
 
 type Principal struct {
@@ -59,12 +87,18 @@ type upstreamCandidate struct {
 
 const maxConnectionAttempts = 3
 
-func New(st store.Store, engine providerengine.Engine, limiter quota.Limiter, creds *credentials.Service, hmacSecret []byte) *Service {
-	return &Service{
+func New(st store.Store, engine providerengine.Engine, limiter quota.Limiter, creds *credentials.Service, hmacSecret []byte, options ...Option) *Service {
+	service := &Service{
 		store: st, engine: engine, limiter: limiter, credentials: creds,
-		hmacSecret: append([]byte(nil), hmacSecret...),
-		now:        func() time.Time { return time.Now().UTC() },
+		hmacSecret:    append([]byte(nil), hmacSecret...),
+		chatgptEngine: chatgpt.NewEngine(chatgpt.DefaultBaseURL, 10*time.Minute),
+		chatgptOAuth:  chatgpt.DefaultOAuthConfig(), chatgptRefreshAhead: 5 * time.Minute,
+		now: func() time.Time { return time.Now().UTC() },
 	}
+	for _, option := range options {
+		option(service)
+	}
+	return service
 }
 
 func (s *Service) Authenticate(ctx context.Context, authorization string) (*Principal, error) {
@@ -175,12 +209,7 @@ func (s *Service) Responses(ctx context.Context, principal *Principal, body json
 	var lastErr error
 	for index, candidate := range candidates {
 		event.ConnectionID = candidate.connection.ID
-		result, lastErr = s.engine.Responses(
-			ctx,
-			providerCredential(principal.TenantID, route, candidate, requestID),
-			body,
-			route.PublicModelID,
-		)
+		result, lastErr = s.responsesForCandidate(ctx, principal.TenantID, route, candidate, body, requestID)
 		if lastErr == nil {
 			break
 		}
@@ -243,12 +272,7 @@ func (s *Service) ResponsesStream(ctx context.Context, principal *Principal, bod
 	var lastErr error
 	for index, candidate := range candidates {
 		event.ConnectionID = candidate.connection.ID
-		stream, lastErr = s.engine.ResponsesStream(
-			ctx,
-			providerCredential(principal.TenantID, route, candidate, requestID),
-			body,
-			route.PublicModelID,
-		)
+		stream, lastErr = s.streamForCandidate(ctx, principal.TenantID, route, candidate, body, requestID)
 		if lastErr == nil {
 			break
 		}
@@ -329,9 +353,17 @@ func (s *Service) authorize(ctx context.Context, principal *Principal, body json
 	}
 	ranked := rankPooledConnections(connections)
 	candidates := make([]upstreamCandidate, 0, min(len(ranked), maxConnectionAttempts))
+	var credentialErr error
 	for _, connection := range ranked {
 		key, decryptErr := s.credentials.Decrypt(connection)
 		if decryptErr != nil {
+			continue
+		}
+		key, refreshErr := s.refreshChatGPTConnection(ctx, connection, key)
+		if refreshErr != nil {
+			if credentialErr == nil {
+				credentialErr = refreshErr
+			}
 			continue
 		}
 		candidates = append(candidates, upstreamCandidate{connection: connection, apiKey: key})
@@ -340,6 +372,9 @@ func (s *Service) authorize(ctx context.Context, principal *Principal, body json
 		}
 	}
 	if len(candidates) == 0 {
+		if credentialErr != nil {
+			return nil, nil, nil, mapEngineError(credentialErr)
+		}
 		return nil, nil, nil, apperr.New(409, "connection_disabled", "The provider credential is unavailable.")
 	}
 	return parsed, route, candidates, nil
@@ -347,7 +382,7 @@ func (s *Service) authorize(ctx context.Context, principal *Principal, body json
 
 func providerCredential(tenantID string, route *store.ModelRoute, candidate upstreamCandidate, requestID string) providerengine.Credential {
 	return providerengine.Credential{
-		TenantID: tenantID, ConnectionID: candidate.connection.ID, Provider: candidate.connection.Provider,
+		TenantID: tenantID, ConnectionID: candidate.connection.ID, Provider: candidate.connection.Provider, AuthKind: candidate.connection.AuthKind,
 		BaseURL: candidate.connection.BaseURL, Model: route.UpstreamModelID, APIKey: candidate.apiKey, RequestID: requestID,
 	}
 }
@@ -362,6 +397,9 @@ func shouldRetryWithNextConnection(ctx context.Context, err error, attemptsMade,
 	mapped := providerengine.As(err)
 	if mapped == nil {
 		return false
+	}
+	if mapped.Code == "chatgpt_reauth_required" {
+		return true
 	}
 	return mapped.Retryable || mapped.Status == 404 || mapped.Status == 408 || mapped.Status == 424 || mapped.Status >= 500
 }

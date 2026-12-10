@@ -44,6 +44,50 @@ func (s *Server) handleAdminRestoreUser(w http.ResponseWriter, r *http.Request) 
 	s.setUserStatus(w, r, store.UserActive, "admin.user_restored", "User restored.")
 }
 
+func (s *Server) handleAdminSetPlatformAdmin(w http.ResponseWriter, r *http.Request) {
+	rc, _ := s.requestContext(r)
+	var input struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := readJSON(r, &input); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if input.Enabled == nil {
+		writeError(w, r, apperr.WithParam(400, "invalid_request", "Specify whether platform administrator access is enabled.", "enabled"))
+		return
+	}
+	userID := r.PathValue("id")
+	if !*input.Enabled && userID == rc.Session.User.ID {
+		writeError(w, r, apperr.New(400, "cannot_remove_own_admin", "Platform administrators cannot remove their own administrator access."))
+		return
+	}
+	target, err := s.store.GetUserByID(r.Context(), userID)
+	if err != nil {
+		writeError(w, r, apperr.ErrNotFound)
+		return
+	}
+	if *input.Enabled && target.Status != store.UserActive {
+		writeError(w, r, apperr.WithParam(400, "user_not_active", "Only active users can become platform administrators.", "enabled"))
+		return
+	}
+	if err := s.store.SetUserPlatformAdmin(r.Context(), userID, *input.Enabled, s.now()); err != nil {
+		writeError(w, r, apperr.ErrNotFound)
+		return
+	}
+	action := "admin.platform_admin_revoked"
+	summary := "Platform administrator access removed."
+	if *input.Enabled {
+		action = "admin.platform_admin_granted"
+		summary = "Platform administrator access granted."
+	}
+	_ = s.store.CreateAuditLog(r.Context(), &store.AuditLog{
+		ID: ids.New("aud_"), ActorUserID: rc.Session.User.ID, Action: action, TargetType: "user",
+		TargetID: userID, Summary: summary, RequestID: requestIDFrom(r.Context()), CreatedAt: s.now(),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"message": summary, "isPlatformAdmin": *input.Enabled})
+}
+
 func (s *Server) handleAdminSetExternalAccessKeys(w http.ResponseWriter, r *http.Request) {
 	rc, _ := s.requestContext(r)
 	var input struct {
@@ -98,6 +142,23 @@ func (s *Server) handleAdminModels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, apperr.ErrInternal)
 		return
 	}
+	platformConnections, err := s.store.ListPlatformConnections(r.Context())
+	if err != nil {
+		writeError(w, r, apperr.ErrInternal)
+		return
+	}
+	platformModels, err := s.store.ListPlatformConnectionModels(r.Context())
+	if err != nil {
+		writeError(w, r, apperr.ErrInternal)
+		return
+	}
+	coveredRoutes := make([]store.ModelRoute, 0, len(routes))
+	for _, route := range routes {
+		if modelcatalog.ConnectionsSupportRoute(route, platformConnections, platformModels) {
+			coveredRoutes = append(coveredRoutes, route)
+		}
+	}
+	routes = coveredRoutes
 	platformRoutes, err := modelcatalog.AvailableRoutes(r.Context(), s.store, "", store.CredentialSourcePlatform)
 	if err != nil {
 		writeError(w, r, apperr.ErrInternal)

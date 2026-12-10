@@ -445,6 +445,14 @@ export const api = {
   getConnection: (id: string) => request<{ connection: ModelConnection }>(`/connections/${id}`),
   createConnection: (input: { provider: string; label: string; api_key: string; base_url: string }) =>
     request<{ connection: ModelConnection }>('/connections', { method: 'POST', body: input }),
+  startChatGPTLogin: (connectionId?: string) =>
+    request<{ login_id: string; user_code: string; verification_uri: string; interval: number; expires_at: string }>(
+      '/connections/chatgpt/device', { method: 'POST', body: connectionId ? { connection_id: connectionId } : undefined },
+    ),
+  chatGPTLoginStatus: (id: string) =>
+    request<{ status: 'pending' | 'complete' | 'expired'; connection?: ModelConnection; account?: { email: string; plan: string } }>(
+      `/connections/chatgpt/device/${encodeURIComponent(id)}`,
+    ),
   updateConnection: (id: string, input: { label?: string; base_url?: string; enabled?: boolean }) =>
     request<{ connection: ModelConnection }>(`/connections/${id}`, { method: 'PATCH', body: input }),
   deleteConnection: (id: string) => request<{ message: string }>(`/connections/${id}`, { method: 'DELETE' }),
@@ -503,6 +511,10 @@ export const api = {
       method: 'POST',
       body: input,
     }),
+  startAdminChatGPTLogin: () =>
+    request<{ login_id: string; user_code: string; verification_uri: string; interval: number; expires_at: string }>(
+      '/admin/platform-connections/chatgpt/device', { method: 'POST' },
+    ),
   adminVerifyPlatformConnection: (id: string) =>
     request<{ connection: ModelConnection }>(`/admin/platform-connections/${id}/verify`, {
       method: 'POST',
@@ -548,6 +560,7 @@ export const api = {
     }),
   adminSuspendUser: (id: string) => request<{ message: string }>(`/admin/users/${id}/suspend`, { method: 'POST' }),
   adminRestoreUser: (id: string) => request<{ message: string }>(`/admin/users/${id}/restore`, { method: 'POST' }),
+  adminSetPlatformAdmin: (id: string, enabled: boolean) => request<{ message: string; isPlatformAdmin: boolean }>(`/admin/users/${id}/platform-admin`, { method: 'PATCH', body: { enabled } }),
   adminSetExternalAccessKeys: (id: string, enabled: boolean) => request<{ message: string }>(`/admin/users/${id}/external-access-keys`, { method: 'PATCH', body: { enabled } }),
   adminUpdateModel: (
     id: string,
