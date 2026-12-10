@@ -608,6 +608,44 @@ Compose 项目固定为 5 个容器。PostgreSQL、Redis、`console-api` 与 `mo
 
 GitHub 与 Google Client Secret、SMTP 密码和所有应用加密密钥只保存在服务器 `.env` 或受控凭据文件，不进入镜像、Git、日志或文档归档。OAuth 出口隧道由 `syntropy-oauth-egress-tunnel.service` 启动并启用开机自启，掉线后由 systemd 自动重连。
 
+## 2026-12-10 公开站点与分发验签 staging 验证
+
+验证日期：2026-12-10。构建机 `kaLinux`（`jacks@www.gbw3bao.com:2222`），staging Compose
+项目 `syntropy-gateway-staging`，部署目录 `/home/jacks/syntropy-build-multi`，入口只绑定构建机
+`127.0.0.1:18088`。该目录 `.env` 的 `PUBLIC_PORT=28088` 会与既有
+`syntropy-gateway-multi-test` 冲突，启动时必须用 `PUBLIC_PORT=18088` 覆盖。
+
+### 发布产物
+
+- **镜像源码** 分支 `codex/ui-onboarding-release`，提交 `39442e8`。
+- **源码归档** `.build/smartpool-1348-r2.tar.gz`，SHA-256 为
+  `f120d4659504bde0fadaf7a8316fe7f23e29bddef5ce37b2040bfff9a2a1bc8b`。
+- **发布镜像** `syntropy-model-gateway:20261210-onboarding-1348-r2`，构建机镜像 ID 为
+  `sha256:c819823bab4f348d36ad7294ae3b23a3d559ec3810d64e496811d254516f7492`，创建时间
+  `2026-12-10T15:46:12.720302387+08:00`。
+- **回滚镜像** 首轮 staging 镜像 `syntropy-model-gateway:20261210-onboarding-1348`
+  （ID `sha256:9cc2c7812b5eb984007b600ffe4542582679ce9764d81ded655163e5624864a5`）保留。
+- **前端产物** `assets/index-CQo8etcB.js` SHA-256
+  `14e501a76875d42c04329413850ac954a1621e7209c6a1f8d145d524f4c33966`；
+  `assets/index-bfZ-q3m9.css` SHA-256
+  `605310edb6ad5f5233df0311a20daa8b1c4d0a538386f7699ff5623927fd24dd`。
+
+### 验收结果
+
+- `go test -count=1 ./...`、`go vet ./...` 和前端 `npm run typecheck` 均通过；Docker 构建内
+  `npm run build` 通过。
+- staging 的 nginx、console-api、model-gateway、postgres、redis 全部 healthy；既有
+  mock-provider 保持 healthy。
+- `/`、`/download`、`/models`、`/guide/install` 均返回 `200`，首页引用新前端包。
+- `/api/v1/public/release` 返回 `200`，读取并验签外部分发 feed，返回正式版本 `0.5.39`、渠道
+  `stable` 和 Windows x64、macOS ARM64 两个安装包。
+- `/api/v1/public/models` 返回 `200` 和空列表；staging 当前没有配置公开模型。
+- 首页在 1264px 视口下 `scrollWidth` 与 `clientWidth` 均为 1249px，无横向滚动条；修复了
+  装饰性伪元素超出视口导致的横向溢出。
+- 验签单元测试覆盖有效 feed、被篡改签名和过期 feed，均通过。
+
+本次只替换 staging，未变更生产容器、生产域名或生产 `.env`。
+
 ## 历史 Staging 验证记录
 
 验收日期：2026-12-04。部署目录为 `/opt/syntropy-model-gateway-staging`，Compose 项目为
