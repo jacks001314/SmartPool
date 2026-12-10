@@ -1,4 +1,4 @@
-.public-site { min-height: 100vh; color: #1a1a18; background: #fbfbf9; }
+.public-site { min-height: 100vh; overflow-x: clip; color: #1a1a18; background: #fbfbf9; }
 .public-header { width: min(1260px, calc(100% - 48px)); height: 70px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 24px; border-bottom: 1px solid #e7e7e3; }
 .public-brand { display: inline-flex; align-items: center; }
 .public-header .brand-lockup { gap: 10px; }
