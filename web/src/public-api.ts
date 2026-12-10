@@ -33,7 +33,11 @@ export async function fetchPublicRelease(signal?: AbortSignal): Promise<PublicRe
     const error = (payload as { error?: { message?: string } } | null)?.error
     throw new Error(error?.message ?? `无法读取安装包信息（HTTP ${response.status}）`)
   }
-  return payload as PublicRelease
+  const release = payload as PublicRelease
+  if (!release || typeof release !== "object" || !Array.isArray(release.downloads)) {
+    throw new Error("安装包信息格式无效")
+  }
+  return release
 }
 
 export async function fetchPublicModels(signal?: AbortSignal): Promise<PublicModel[]> {
@@ -45,7 +49,8 @@ export async function fetchPublicModels(signal?: AbortSignal): Promise<PublicMod
     const error = (payload as { error?: { message?: string } } | null)?.error
     throw new Error(error?.message ?? `无法读取模型目录（HTTP ${response.status}）`)
   }
-  return (payload as { data?: PublicModel[] } | null)?.data ?? []
+  const data = (payload as { data?: unknown } | null)?.data
+  return Array.isArray(data) ? data as PublicModel[] : []
 }
 
 export function detectDownloadPlatform(): { platform: string; arch: string } | null {
