@@ -608,6 +608,45 @@ Compose 项目固定为 5 个容器。PostgreSQL、Redis、`console-api` 与 `mo
 
 GitHub 与 Google Client Secret、SMTP 密码和所有应用加密密钥只保存在服务器 `.env` 或受控凭据文件，不进入镜像、Git、日志或文档归档。OAuth 出口隧道由 `syntropy-oauth-egress-tunnel.service` 启动并启用开机自启，掉线后由 systemd 自动重连。
 
+## 2026-12-11 公开站点与登录下载生产发布
+
+验证日期：2026-12-11。生产入口 `https://console.gbw3bao.com`，部署目录
+`/opt/syntropy-model-gateway-api`，Compose 项目 `syntropy-gateway-api`。
+
+### 发布产物
+
+- **源码提交** `4bbcb63`，分支 `codex/production-public-release`。
+- **发布镜像** `syntropy-model-gateway:20261211-public-release-console-v5`
+- **构建主机** `VM-0-2-ubuntu`；本次仅构建控制台发布镜像。
+- **构建机镜像 ID** `sha256:1d621de405d83dc14e7b5dd8fc3e70435c31b5b29d891c8778708e4af4cacde8`
+- **镜像创建时间** `2026-12-11T10:13:39.310668644+08:00`
+- **回滚标签** `syntropy-model-gateway:rollback-before-public-release-console-v5-20261211T021358Z`
+- **Compose 备份** `backups/docker-compose.api-public-release-console-v5-20261211T021358Z.yml`
+  与 `backups/docker-compose.public-release-public-release-console-v5-20261211T021358Z.yml`
+- **数据库备份** `backups/postgres-public-release-console-v5-20261211T021358Z.sql.gz`
+- **环境文件备份** `backups/env-public-release-console-v5-20261211T021358Z`
+
+### 发布内容
+
+- 产品首页、登录/认证流程和下载页统一使用 Syntropy 品牌与中性色设计；公开页面不再出现
+  Codex 文案，首屏使用真实 Syntropy Desktop 深色新会话界面。设置页截图没有用于公开页面
+  或登录页。
+- 首页、登录页、下载页和安装指南覆盖 320px 至桌面宽度；1440、390、320 视口均无横向溢出。
+- 下载页要求登录后访问，匿名入口转到 `/login?return_to=%2Fdownload`；密码登录会回到下载页，
+  GitHub、Google 与蓝信 OAuth 会通过服务端 `return_to` Cookie 回到下载页。
+- `/api/v1/public/release` 改为要求有效会话，未登录请求返回 `401 authentication_required`。
+
+### 验收结果
+
+- 部署后 `console-api` 使用新镜像且 healthy；model-gateway、nginx、PostgreSQL、Redis 保持
+  healthy，未替换模型网关镜像。
+- `/`、`/login`、`/download` 返回 `200`；首页标题为 `Syntropy · Agent Workspace`，引用
+  `assets/index-b8GuJXQm.js`，真实工作区图片返回 `image/jpeg`。
+- 线上浏览器检查首页、登录页和下载门槛均无 Codex 可见文案；OAuth start 返回 `302`，并设置
+  `syntropy_oauth_return_to=/download`。
+- 自动检查：`go test -count=1 ./...`、`go vet ./...`、`npm run typecheck`、
+  `npm run build`、`git diff --check` 均通过。
+
 ## 2026-12-10 公开站点与分发验签 staging 验证
 
 验证日期：2026-12-10。构建机 `kaLinux`（`jacks@www.gbw3bao.com:2222`），staging Compose
