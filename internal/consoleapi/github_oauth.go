@@ -127,7 +127,7 @@ func safeReturnTo(raw string) string {
 	if err != nil || parsed.IsAbs() || parsed.Host != "" || parsed.Fragment != "" {
 		return ""
 	}
-	if parsed.Path != "/authorize" {
+	if parsed.Path != "/authorize" && parsed.Path != "/download" {
 		return ""
 	}
 	return parsed.String()

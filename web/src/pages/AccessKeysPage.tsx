@@ -376,7 +376,7 @@ function CreateKeyModal({
     >
       <form id="create-key-form" className="modal-form" onSubmit={submit} noValidate>
         {errors.form && <div className="inline-alert inline-alert--danger" role="alert">{errors.form}</div>}
-        <Field label="名称" htmlFor="key-name" error={errors.name} hint="例如：Codex Desktop、CI、Claude Code。">
+        <Field label="名称" htmlFor="key-name" error={errors.name} hint="例如：Syntropy Desktop、CI、CLI。">
           <TextInput
             id="key-name"
             value={name}
@@ -484,15 +484,15 @@ function SecretModal({
   models: ModelOption[]
 }) {
   const [acknowledged, setAcknowledged] = useState(false)
-  const [tab, setTab] = useState<'codex' | 'curl'>('codex')
+  const [tab, setTab] = useState<'syntropy' | 'curl'>('syntropy')
   const defaultModel = accessKey?.allowedModels?.[0] ?? models[0]?.id ?? 'openai/gpt-5.1'
 
-  const codexConfig = `[model_providers.syntropy]\nname = "Syntropy Model Gateway"\nbase_url = "${BASE_URL}"\nenv_key = "SYNTROPY_API_KEY"\nwire_api = "responses"\n\nmodel = "${defaultModel}"\nmodel_provider = "syntropy"`
+  const syntropyConfig = `[model_providers.syntropy]\nname = "Syntropy Model Gateway"\nbase_url = "${BASE_URL}"\nenv_key = "SYNTROPY_API_KEY"\nwire_api = "responses"\n\nmodel = "${defaultModel}"\nmodel_provider = "syntropy"`
   const curl = `export SYNTROPY_API_KEY="${secret ?? ''}"\n\ncurl ${BASE_URL}/responses \\\n  -H "Authorization: Bearer ${secret ?? ''}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${defaultModel}","input":"Hello from Syntropy"}'`
 
   function close() {
     setAcknowledged(false)
-    setTab('codex')
+    setTab('syntropy')
     onClose()
   }
 
@@ -562,16 +562,16 @@ function SecretModal({
         </div>
 
         <div className="code-tabs">
-          <button type="button" className={tab === 'codex' ? 'is-active' : undefined} onClick={() => setTab('codex')}>
-            Codex 配置
+          <button type="button" className={tab === 'syntropy' ? 'is-active' : undefined} onClick={() => setTab('syntropy')}>
+            Syntropy / CLI 配置
           </button>
           <button type="button" className={tab === 'curl' ? 'is-active' : undefined} onClick={() => setTab('curl')}>
             curl 示例
           </button>
         </div>
         <CodeBlock
-          code={tab === 'codex' ? codexConfig : curl}
-          language={tab === 'codex' ? 'toml' : 'shell'}
+          code={tab === 'syntropy' ? syntropyConfig : curl}
+          language={tab === 'syntropy' ? 'toml' : 'shell'}
           onCopied={notify}
         />
         <div className="secret-meta">

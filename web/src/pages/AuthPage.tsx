@@ -13,8 +13,7 @@ import {
   User,
 } from '@phosphor-icons/react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { api, setCsrfToken } from '../api'
-import { BASE_URL } from '../data'
+import { api, setCsrfToken, type SessionResponse } from '../api'
 import {
   Button,
   Field,
@@ -32,7 +31,7 @@ export type AuthMode =
 const authCopy: Record<AuthMode, { eyebrow: string; title: string; description: string }> = {
   login: {
     eyebrow: '欢迎回来',
-    title: '登录你的控制台',
+    title: '登录 Syntropy',
     description: '使用蓝信、GitHub 或 Google 账号继续。',
   },
   register: {
@@ -68,6 +67,7 @@ export function AuthPage({
   lanxinOAuthEnabled,
   lanxinOAuthSignupEnabled,
   emailDeliveryEnabled,
+  onAuthenticated,
 }: {
   mode: AuthMode
   navigate: (path: string) => void
@@ -79,101 +79,100 @@ export function AuthPage({
   lanxinOAuthEnabled: boolean
   lanxinOAuthSignupEnabled: boolean
   emailDeliveryEnabled: boolean
+  onAuthenticated: (session: SessionResponse) => Promise<void> | void
 }) {
   const oauthProviders = [
     lanxinOAuthEnabled ? '蓝信' : '',
     githubOAuthEnabled ? 'GitHub' : '',
     googleOAuthEnabled ? 'Google' : '',
   ].filter(Boolean)
+  const returnTo = new URLSearchParams(window.location.search).get('return_to') === '/download'
+    ? '/download'
+    : undefined
   const copy = mode === 'login'
     ? {
         ...authCopy.login,
-        description: oauthProviders.length > 0
-          ? `使用 ${oauthProviders.join(' 或 ')} 继续。首次登录会自动创建账号。`
-          : '使用管理员账号进入控制台。',
+        description: returnTo
+          ? '登录后继续下载 Syntropy 安装包。首次登录会自动创建账号。'
+          : oauthProviders.length > 0
+            ? `使用 ${oauthProviders.join('、')} 继续。首次登录会自动创建账号。`
+            : '使用管理员账号进入控制台。',
       }
     : authCopy[mode]
 
   return (
-    <main className="auth-shell">
-      <aside className="auth-brand-panel" aria-label="Syntropy Model Gateway 产品介绍">
-        <Logo />
-        <div className="auth-brand-main">
-          <span className="auth-kicker">统一模型授权站</span>
-          <h1>一个入口，连接<br />你自己的模型。</h1>
-          <p>
-            你的 Key 归你所有。为不同 Agent 签发独立权限，集中查看请求、Token、费用与错误。
-          </p>
-          <div className="auth-capabilities">
-            <div>
-              <Check size={15} weight="bold" aria-hidden="true" />
-              OpenAI 与 DeepSeek 基础兼容
-            </div>
-            <div>
-              <Check size={15} weight="bold" aria-hidden="true" />
-              按密钥限制模型、预算与并发
-            </div>
-            <div>
-              <Check size={15} weight="bold" aria-hidden="true" />
-              密钥加密保存，完整值只展示一次
-            </div>
-          </div>
-          <div className="auth-endpoint-card">
-            <div className="auth-endpoint-head">
-              <span>统一 Base URL</span>
-              <span className="status-dot status-dot--info"><span />统一入口</span>
-            </div>
-            <div className="auth-endpoint-value mono">{BASE_URL}</div>
-            <div className="auth-endpoint-meta">
-              <code>POST /v1/responses</code>
-              <span>SSE 流式响应</span>
-            </div>
-          </div>
-        </div>
-        <div className="auth-brand-footer">
-          <ShieldCheck size={18} weight="duotone" aria-hidden="true" />
-          <span>凭据与数据面隔离 · 不记录请求正文</span>
-        </div>
-      </aside>
-
-      <section className="auth-form-column">
-        <div className="auth-mobile-brand">
+    <main className="account-auth">
+      <header className="account-auth-header">
+        <a href="/" className="account-auth-brand" onClick={(event) => { event.preventDefault(); navigate('/') }}>
           <Logo />
-        </div>
-        <div className="auth-card">
-          <div className="auth-card-heading">
-            <span>{copy.eyebrow}</span>
-            <h2>{copy.title}</h2>
-            <p>{copy.description}</p>
+        </a>
+        <a href="/" className="account-auth-back" onClick={(event) => { event.preventDefault(); navigate('/') }}>
+          <ArrowRight size={15} className="account-auth-back-icon" aria-hidden="true" />
+          返回主页
+        </a>
+      </header>
+
+      <div className="account-auth-layout">
+        <aside className="account-auth-story" aria-label="Syntropy 账户介绍">
+          <div className="account-auth-story-copy">
+            <span className="public-kicker"><span className="public-kicker-dot" />Syntropy account</span>
+            <h1>登录一次，<br /><span>工作区继续。</span></h1>
+            <p>账号连接你的项目、设备与模型。回到 Syntropy 后，可以从上次停下的地方继续。</p>
           </div>
+          <figure className="account-auth-visual">
+            <div className="account-auth-visual-bar"><span /><span /><span /></div>
+            <img src="/syntropy-workspace-dark.jpg" alt="Syntropy Desktop 工作区界面" width="1600" height="992" />
+          </figure>
+          <ul className="account-auth-points">
+            <li><Check size={16} weight="bold" aria-hidden="true" /><span>设备授权由应用安全保存</span></li>
+            <li><ShieldCheck size={16} weight="bold" aria-hidden="true" /><span>登录后可继续使用模型与项目</span></li>
+            <li><LockKey size={16} weight="bold" aria-hidden="true" /><span>不在浏览器中暴露完整访问令牌</span></li>
+          </ul>
+        </aside>
 
-          {mode === 'login' && (
-            <LoginForm
-              navigate={navigate}
-              registrationEnabled={registrationEnabled}
-              githubOAuthEnabled={githubOAuthEnabled}
-              githubOAuthSignupEnabled={githubOAuthSignupEnabled}
-              googleOAuthEnabled={googleOAuthEnabled}
-              googleOAuthSignupEnabled={googleOAuthSignupEnabled}
-              lanxinOAuthEnabled={lanxinOAuthEnabled}
-              lanxinOAuthSignupEnabled={lanxinOAuthSignupEnabled}
-              emailDeliveryEnabled={emailDeliveryEnabled}
-            />
-          )}
-          {mode === 'register' && registrationEnabled && <RegisterForm navigate={navigate} />}
-          {mode === 'verify-email' && <VerifyEmail navigate={navigate} />}
-          {mode === 'forgot-password' && <ForgotPassword navigate={navigate} />}
-          {mode === 'reset-password' && <ResetPassword navigate={navigate} />}
+        <section className="account-auth-panel">
+          <div className="account-auth-card">
+            <div className="auth-card-heading">
+              <span>{copy.eyebrow}</span>
+              <h2>{copy.title}</h2>
+              <p>{copy.description}</p>
+            </div>
 
-          <div className="auth-legal">
-            {mode !== 'verify-email' && mode !== 'reset-password' && (
-              <span>继续即表示你同意 <a href="/terms.html">服务条款</a> 与 <a href="/privacy.html">隐私政策</a>。</span>
+            {mode === 'login' && (
+              <LoginForm
+                navigate={navigate}
+                registrationEnabled={registrationEnabled}
+                githubOAuthEnabled={githubOAuthEnabled}
+                githubOAuthSignupEnabled={githubOAuthSignupEnabled}
+                googleOAuthEnabled={googleOAuthEnabled}
+                googleOAuthSignupEnabled={googleOAuthSignupEnabled}
+                lanxinOAuthEnabled={lanxinOAuthEnabled}
+                lanxinOAuthSignupEnabled={lanxinOAuthSignupEnabled}
+                emailDeliveryEnabled={emailDeliveryEnabled}
+                returnTo={returnTo}
+                onAuthenticated={onAuthenticated}
+              />
             )}
-            {mode === 'verify-email' && <span>没有收到邮件？请检查垃圾邮件目录。</span>}
-            {mode === 'reset-password' && <span>重设链接有效期为 30 分钟。</span>}
+            {mode === 'register' && registrationEnabled && <RegisterForm navigate={navigate} />}
+            {mode === 'verify-email' && <VerifyEmail navigate={navigate} />}
+            {mode === 'forgot-password' && <ForgotPassword navigate={navigate} />}
+            {mode === 'reset-password' && <ResetPassword navigate={navigate} />}
+
+            <div className="auth-legal">
+              {mode !== 'verify-email' && mode !== 'reset-password' && (
+                <span>继续即表示你同意 <a href="/terms.html">服务条款</a> 与 <a href="/privacy.html">隐私政策</a>。</span>
+              )}
+              {mode === 'verify-email' && <span>没有收到邮件？请检查垃圾邮件目录。</span>}
+              {mode === 'reset-password' && <span>重设链接有效期为 30 分钟。</span>}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
+
+      <footer className="account-auth-footer">
+        <span>© Syntropy</span>
+        <span>Agent Workspace</span>
+      </footer>
     </main>
   )
 }
@@ -188,6 +187,8 @@ function LoginForm({
   lanxinOAuthEnabled,
   lanxinOAuthSignupEnabled,
   emailDeliveryEnabled,
+  returnTo,
+  onAuthenticated,
 }: {
   navigate: (path: string) => void
   registrationEnabled: boolean
@@ -198,6 +199,8 @@ function LoginForm({
   lanxinOAuthEnabled: boolean
   lanxinOAuthSignupEnabled: boolean
   emailDeliveryEnabled: boolean
+  returnTo?: string
+  onAuthenticated: (session: SessionResponse) => Promise<void> | void
 }) {
   const oauthEnabled = githubOAuthEnabled || googleOAuthEnabled || lanxinOAuthEnabled
   const oauthSignupEnabled = (githubOAuthEnabled && githubOAuthSignupEnabled) ||
@@ -221,7 +224,8 @@ function LoginForm({
     try {
       const result = await api.login(email.trim(), password)
       setCsrfToken(result.csrf_token)
-      navigate('/app/overview')
+      await onAuthenticated(result)
+      navigate(returnTo ?? '/app/overview')
     } catch (err) {
       setError(err instanceof Error ? err.message : '登录失败，请稍后重试。')
     } finally {
@@ -240,21 +244,21 @@ function LoginForm({
         <>
           <div className="oauth-login-grid">
             {lanxinOAuthEnabled && (
-              <a className="oauth-login-button" href="/api/v1/auth/lanxin/start">
+              <a className="oauth-login-button" href={oauthStartUrl('lanxin', returnTo)}>
                 <QrCode size={20} weight="bold" aria-hidden="true" />
                 <span>{lanxinOAuthSignupEnabled ? '蓝信扫码登录或注册' : '蓝信扫码登录'}</span>
                 <ArrowRight size={16} weight="bold" aria-hidden="true" />
               </a>
             )}
             {githubOAuthEnabled && (
-              <a className="oauth-login-button" href="/api/v1/auth/github/start">
+              <a className="oauth-login-button" href={oauthStartUrl('github', returnTo)}>
                 <GithubLogo size={20} weight="fill" aria-hidden="true" />
                 <span>{githubOAuthSignupEnabled ? 'GitHub 登录或注册' : '使用 GitHub 登录'}</span>
                 <ArrowRight size={16} weight="bold" aria-hidden="true" />
               </a>
             )}
             {googleOAuthEnabled && (
-              <a className="oauth-login-button" href="/api/v1/auth/google/start">
+              <a className="oauth-login-button" href={oauthStartUrl('google', returnTo)}>
                 <GoogleLogo size={20} weight="bold" aria-hidden="true" />
                 <span>{googleOAuthSignupEnabled ? 'Google 登录或注册' : '使用 Google 登录'}</span>
                 <ArrowRight size={16} weight="bold" aria-hidden="true" />
@@ -320,7 +324,7 @@ function LoginForm({
             </div>
           )}
           <Button type="submit" variant="primary" size="lg" loading={submitting} className="auth-submit">
-            登录并进入控制台
+            {returnTo === '/download' ? '登录并继续下载' : '登录并进入控制台'}
             {!submitting && <ArrowRight size={17} weight="bold" aria-hidden="true" />}
           </Button>
           {registrationEnabled && !oauthEnabled && (
@@ -334,6 +338,11 @@ function LoginForm({
     </form>
   )
 }
+function oauthStartUrl(provider: 'github' | 'google' | 'lanxin', returnTo?: string) {
+  const start = `/api/v1/auth/${provider}/start`
+  return returnTo ? `${start}?return_to=${encodeURIComponent(returnTo)}` : start
+}
+
 function oauthErrorMessage() {
   const code = new URLSearchParams(window.location.search).get('oauth_error')
   if (!code) return ''

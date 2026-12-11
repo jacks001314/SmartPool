@@ -65,6 +65,11 @@ const authModes: Record<string, AuthMode> = {
   '/reset-password': 'reset-password',
 }
 
+function authReturnPath() {
+  const returnTo = new URLSearchParams(window.location.search).get('return_to')
+  return returnTo === '/download' ? returnTo : '/app/overview'
+}
+
 const mainNav = [
   { path: '/app/overview', label: '概览', icon: ChartLineUp, requiresExternalAccessKeys: false },
   { path: '/app/models', label: '可用模型', icon: Cube, requiresExternalAccessKeys: false },
@@ -167,7 +172,7 @@ export default function App() {
       : pageTitles[path] ?? '控制台'
 
   useEffect(() => {
-    document.title = `${documentTitle} · Syntropy Model Gateway`
+    document.title = documentTitle === '产品首页' ? 'Syntropy · Agent Workspace' : `${documentTitle} · Syntropy`
   }, [documentTitle])
 
   const dismissToast = useCallback((id: number) => {
@@ -247,7 +252,7 @@ export default function App() {
       return
     }
     if (authMode && session) {
-      navigate('/app/overview')
+      navigate(authReturnPath())
       return
     }
     const protectedPath = path.startsWith('/app') || path.startsWith('/admin')
@@ -327,6 +332,7 @@ export default function App() {
         lanxinOAuthEnabled={lanxinOAuthEnabled}
         lanxinOAuthSignupEnabled={lanxinOAuthSignupEnabled}
         emailDeliveryEnabled={emailDeliveryEnabled}
+        onAuthenticated={applySession}
       />
     )
   }

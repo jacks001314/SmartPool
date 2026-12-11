@@ -83,7 +83,7 @@ export function AuthorizePage({ session, githubEnabled, googleEnabled, lanxinEna
         <div className="authorize-brand">
           <span className="authorize-mark"><ShieldCheck size={25} weight="duotone" /></span>
           <div>
-            <span>Syntropy Model Gateway</span>
+            <span>Syntropy</span>
             <strong>桌面应用授权</strong>
           </div>
         </div>

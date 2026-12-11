@@ -165,7 +165,7 @@ export function OnboardingPage({
     setLoadingKey(true)
     try {
       const result = await api.createAccessKey({
-        name: 'Codex Desktop',
+        name: 'Syntropy Desktop',
         allowed_models: [model],
         monthly_budget_micros: null,
         rpm_limit: 60,
@@ -186,7 +186,7 @@ export function OnboardingPage({
     navigate('/app/overview')
   }
 
-  const codexConfig = `[model_providers.syntropy]\nname = "Syntropy Model Gateway"\nbase_url = "${BASE_URL}"\nenv_key = "SYNTROPY_API_KEY"\nwire_api = "responses"\n\nmodel = "${model}"\nmodel_provider = "syntropy"`
+  const syntropyConfig = `[model_providers.syntropy]\nname = "Syntropy Model Gateway"\nbase_url = "${BASE_URL}"\nenv_key = "SYNTROPY_API_KEY"\nwire_api = "responses"\n\nmodel = "${model}"\nmodel_provider = "syntropy"`
 
   return (
     <div className="onboarding-page">
@@ -322,13 +322,13 @@ export function OnboardingPage({
               <div className="onboarding-step-head">
                 <span>步骤 3</span>
                 <h2>签发第一把访问密钥</h2>
-                <p>Codex Desktop、SDK 或其他 Agent 都使用这把密钥访问统一网关。</p>
+                <p>Syntropy Desktop、SDK 或其他 Agent 都使用这把密钥访问统一网关。</p>
               </div>
 
               {!secret ? (
                 <div className="generate-key-panel">
                   <span className="generate-key-icon"><Key size={30} weight="duotone" /></span>
-                  <h3>为 Codex Desktop 创建密钥</h3>
+                  <h3>为 Syntropy Desktop 创建密钥</h3>
                   <p>模型范围：<span className="mono">{model}</span>。默认限制 60 RPM、并发 2，不设置月预算与到期时间。</p>
                   <Button variant="primary" icon={Key} loading={loadingKey} onClick={createKey}>{loadingKey ? '正在创建' : '生成访问密钥'}</Button>
                 </div>
@@ -342,7 +342,7 @@ export function OnboardingPage({
                     <span>完整访问密钥</span>
                     <div><code className="mono">{secret}</code><CopyButton value={secret} label="复制密钥" onCopied={notify} /></div>
                   </div>
-                  <CodeBlock code={codexConfig} language="toml" onCopied={notify} />
+                  <CodeBlock code={syntropyConfig} language="toml" onCopied={notify} />
                   <label className="checkbox-label"><input type="checkbox" checked={savedSecret} onChange={(event) => setSavedSecret(event.target.checked)} /><span>我已将密钥保存到安全位置</span></label>
                 </div>
               )}

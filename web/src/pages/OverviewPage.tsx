@@ -88,7 +88,7 @@ export function OverviewPage({
   }
 
   const defaultModel = connections[0]?.enabledModels[0] ?? "openai/gpt-5.1"
-  const codexConfig = `[model_providers.syntropy]\nname = "Syntropy Model Gateway"\nbase_url = "${BASE_URL}"\nenv_key = "SYNTROPY_API_KEY"\nwire_api = "responses"\n\nmodel = "${defaultModel}"\nmodel_provider = "syntropy"`
+  const syntropyConfig = `[model_providers.syntropy]\nname = "Syntropy Model Gateway"\nbase_url = "${BASE_URL}"\nenv_key = "SYNTROPY_API_KEY"\nwire_api = "responses"\n\nmodel = "${defaultModel}"\nmodel_provider = "syntropy"`
 
   return (
     <div className="page-stack">
@@ -120,13 +120,13 @@ export function OverviewPage({
                 <CheckCircle size={15} weight="fill" aria-hidden="true" /> {(summary?.requests ?? 0) > 0 ? "首个请求已完成" : "等待首个请求"}
               </span>
             </div>
-            <p>{externalAccessKeysEnabled ? 'Codex、SDK 与其他 Agent 只需替换 Base URL 和访问密钥。' : '当前账号默认仅允许 Syntropy App 托管连接，外部访问密钥未开放。'}</p>
+            <p>{externalAccessKeysEnabled ? 'Syntropy Desktop、SDK 与其他 Agent 只需替换 Base URL 和访问密钥。' : '当前账号默认仅允许 Syntropy App 托管连接，外部访问密钥未开放。'}</p>
             {externalAccessKeysEnabled && <div className="endpoint-row">
               <div className="endpoint-value">
                 <span className="mono">{BASE_URL}</span>
                 <CopyButton value={BASE_URL} compact onCopied={copied} />
               </div>
-              <CopyButton value={codexConfig} label="复制 Codex 配置" onCopied={copied} />
+              <CopyButton value={syntropyConfig} label="复制接入配置" onCopied={copied} />
             </div>}
           </div>
         </div>
